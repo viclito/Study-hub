@@ -17,6 +17,7 @@ export async function signInWithGoogleNative(): Promise<string> {
       google: {
         webClientId: GOOGLE_WEB_CLIENT_ID,
         mode: 'online',
+        skipAuthOnlyAuthorizationAfterSignIn: true,
       },
     });
     initialized = true;

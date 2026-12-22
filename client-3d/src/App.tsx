@@ -217,7 +217,7 @@ export default function App() {
   const [halls, setHalls] = useState<HallSettings[]>(INITIAL_HALLS);
   const [activeHallId, setActiveHallId] = useState<string>(INITIAL_HALLS[0].id);
   const activeHall = halls.find((h) => h.id === activeHallId) ?? halls[0];
-  const [crowdPeers, setCrowdPeers] = useState(MAX_LOBBY_CAPACITY - 1); // Default 50/50 learners live!
+  const [crowdPeers, setCrowdPeers] = useState(0); // Real multiplayer only (no fake system avatars)
   const [liveFps, setLiveFps] = useState<number | null>(null);
   const [avatarConfig, setAvatarConfig] = useState<AvatarConfig>(() => {
     try {
