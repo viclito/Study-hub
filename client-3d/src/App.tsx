@@ -11,7 +11,7 @@ import {
   User,
   Users,
 } from 'lucide-react';
-import { AnalyticsModal } from './components/AnalyticsModal';
+import { AnalyticsModal, saveTodayToHistory } from './components/AnalyticsModal';
 import { AvatarCustomizerModal } from './components/AvatarCustomizerModal';
 import { DoubtWhiteboardModal } from './components/DoubtWhiteboardModal';
 import { LecturerControlModal } from './components/LecturerControlModal';
@@ -414,6 +414,7 @@ export default function App() {
           lastSavedAt: Date.now(),
         }),
       );
+      saveTodayToHistory(focusSeconds, breakSeconds);
     } catch {
       // Ignore storage quota errors
     }
@@ -561,7 +562,7 @@ export default function App() {
 
     const timerId = window.setInterval(() => {
       setIdleInRoomSeconds((prev) => {
-        if (prev + 1 >= 30) {
+        if (prev + 1 >= 10) {
           const targetSeat = findOrCreateSeatInZone(zone);
           setWalkGoal({
             x: targetSeat.position[0],
@@ -1113,8 +1114,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Seat notice toast & subtle 30s auto-seat countdown */}
-      {(seatNotice || (!seatedSpot && idleInRoomSeconds >= 3 && zone !== 'LOBBY' && zone !== 'LECTURER_ROOM' && (zone !== 'MEETING_ROOM' || activeMeetingId !== null))) && (
+      {/* Seat notice toast & subtle 10s auto-seat countdown */}
+      {(seatNotice || (!seatedSpot && idleInRoomSeconds >= 2 && zone !== 'LOBBY' && zone !== 'LECTURER_ROOM' && (zone !== 'MEETING_ROOM' || activeMeetingId !== null))) && (
         <div
           style={{
             position: 'fixed',
@@ -1132,7 +1133,7 @@ export default function App() {
             pointerEvents: 'none',
           }}
         >
-          {seatNotice ?? `Auto-seating in an open seat in ${Math.max(1, 30 - idleInRoomSeconds)}s`}
+          {seatNotice ?? `Auto-seating in an open seat in ${Math.max(1, 10 - idleInRoomSeconds)}s`}
         </div>
       )}
 
