@@ -92,13 +92,14 @@ export function AvatarCustomizerModal({
         alignItems: 'center',
         justifyContent: 'center',
         zIndex: 55,
-        padding: 18,
+        padding: 'calc(10px + env(safe-area-inset-top, 0px)) 10px calc(10px + env(safe-area-inset-bottom, 0px))',
       }}
     >
       <div
+        className="avatar-customizer-modal"
         style={{
           width: 'min(820px, 100%)',
-          maxHeight: 'min(640px, 92vh)',
+          maxHeight: 'min(640px, 92dvh)',
           background: 'var(--paper)',
           border: '1.5px solid var(--border)',
           borderRadius: 18,
@@ -152,26 +153,9 @@ export function AvatarCustomizerModal({
           </button>
         </div>
 
-        <div
-          style={{
-            flex: 1,
-            display: 'grid',
-            gridTemplateColumns: 'minmax(240px, 1fr) minmax(290px, 1.35fr)',
-            gap: 16,
-            minHeight: 400,
-            overflow: 'hidden',
-          }}
-        >
+        <div className="avatar-customizer-grid">
           {/* Live 3D Avatar Preview Stage */}
-          <div
-            style={{
-              background: 'var(--card)',
-              border: '1.5px solid var(--border)',
-              borderRadius: 14,
-              overflow: 'hidden',
-              position: 'relative',
-            }}
-          >
+          <div className="avatar-preview-stage">
             <Canvas shadows camera={{ position: [0, 1.05, 3.15], fov: 38 }}>
               <color attach="background" args={['#efe6d6']} />
               <hemisphereLight args={['#fffdf8', '#c6aa88', 0.95]} />

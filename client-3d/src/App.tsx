@@ -142,17 +142,73 @@ export default function App() {
   const [walkGoal, setWalkGoal] = useState<WalkGoalTarget | null>(null);
 
   const [isSessionActive, setIsSessionActive] = useState(false);
-  const [focusSeconds, setFocusSeconds] = useState(0);
-  const [breakSeconds, setBreakSeconds] = useState(0);
-  const [zoneSeconds, setZoneSeconds] = useState<Record<ZoneType, number>>({
-    LOBBY: 0,
-    EXAM_HALL: 0,
-    STUDY_CENTER: 0,
-    DOUBT_CENTER: 0,
-    CO_STUDY: 0,
-    MEETING_ROOM: 0,
-    LOUNGE: 0,
-    LECTURER_ROOM: 0,
+  const [focusSeconds, setFocusSeconds] = useState(() => {
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const raw = window.localStorage.getItem('studyhub_daily_timer_v1');
+      if (!raw) return 0;
+      const saved = JSON.parse(raw) as {
+        date?: string;
+        focusSeconds?: number;
+        activeZone?: ZoneType;
+        isSessionActive?: boolean;
+        lastSavedAt?: number;
+      };
+      if (saved.date !== today) return 0;
+      let total = Number(saved.focusSeconds) || 0;
+      if (saved.isSessionActive && saved.lastSavedAt && saved.activeZone && ZONE_META[saved.activeZone]?.isFocus) {
+        const elapsed = Math.max(0, Math.floor((Date.now() - saved.lastSavedAt) / 1000));
+        total += Math.min(elapsed, 6 * 3600);
+      }
+      return total;
+    } catch {
+      return 0;
+    }
+  });
+  const [breakSeconds, setBreakSeconds] = useState(() => {
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const raw = window.localStorage.getItem('studyhub_daily_timer_v1');
+      if (!raw) return 0;
+      const saved = JSON.parse(raw) as {
+        date?: string;
+        breakSeconds?: number;
+        activeZone?: ZoneType;
+        isSessionActive?: boolean;
+        lastSavedAt?: number;
+      };
+      if (saved.date !== today) return 0;
+      let total = Number(saved.breakSeconds) || 0;
+      if (saved.isSessionActive && saved.lastSavedAt && saved.activeZone && ZONE_META[saved.activeZone]?.isBreak) {
+        const elapsed = Math.max(0, Math.floor((Date.now() - saved.lastSavedAt) / 1000));
+        total += Math.min(elapsed, 6 * 3600);
+      }
+      return total;
+    } catch {
+      return 0;
+    }
+  });
+  const [zoneSeconds, setZoneSeconds] = useState<Record<ZoneType, number>>(() => {
+    const empty: Record<ZoneType, number> = {
+      LOBBY: 0,
+      EXAM_HALL: 0,
+      STUDY_CENTER: 0,
+      DOUBT_CENTER: 0,
+      CO_STUDY: 0,
+      MEETING_ROOM: 0,
+      LOUNGE: 0,
+      LECTURER_ROOM: 0,
+    };
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const raw = window.localStorage.getItem('studyhub_daily_timer_v1');
+      if (!raw) return empty;
+      const saved = JSON.parse(raw) as { date?: string; zoneSeconds?: Partial<Record<ZoneType, number>> };
+      if (saved.date !== today || !saved.zoneSeconds) return empty;
+      return { ...empty, ...saved.zoneSeconds };
+    } catch {
+      return empty;
+    }
   });
 
   const [showJoystick, setShowJoystick] = useState(true);
@@ -340,6 +396,69 @@ export default function App() {
     },
     [],
   );
+
+  // Persist daily study/break timer & catch up accurately after minimize/app destroy
+  const timerSnapshotRef = useRef({ focusSeconds, breakSeconds, zoneSeconds, zone, isSessionActive });
+  useEffect(() => {
+    timerSnapshotRef.current = { focusSeconds, breakSeconds, zoneSeconds, zone, isSessionActive };
+    try {
+      window.localStorage.setItem(
+        'studyhub_daily_timer_v1',
+        JSON.stringify({
+          date: new Date().toISOString().slice(0, 10),
+          focusSeconds,
+          breakSeconds,
+          zoneSeconds,
+          activeZone: zone,
+          isSessionActive,
+          lastSavedAt: Date.now(),
+        }),
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [focusSeconds, breakSeconds, zoneSeconds, zone, isSessionActive]);
+
+  useEffect(() => {
+    let hiddenAt: number | null = null;
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAt = Date.now();
+        const s = timerSnapshotRef.current;
+        try {
+          window.localStorage.setItem(
+            'studyhub_daily_timer_v1',
+            JSON.stringify({
+              date: new Date().toISOString().slice(0, 10),
+              focusSeconds: s.focusSeconds,
+              breakSeconds: s.breakSeconds,
+              zoneSeconds: s.zoneSeconds,
+              activeZone: s.zone,
+              isSessionActive: s.isSessionActive,
+              lastSavedAt: hiddenAt,
+            }),
+          );
+        } catch {
+          // Ignore storage errors
+        }
+      } else if (document.visibilityState === 'visible' && hiddenAt) {
+        const elapsed = Math.max(0, Math.floor((Date.now() - hiddenAt) / 1000));
+        hiddenAt = null;
+        const s = timerSnapshotRef.current;
+        if (elapsed > 1 && s.isSessionActive) {
+          const capped = Math.min(elapsed, 6 * 3600);
+          if (ZONE_META[s.zone].isFocus) {
+            setFocusSeconds((v) => v + capped);
+          } else if (ZONE_META[s.zone].isBreak) {
+            setBreakSeconds((v) => v + capped);
+          }
+          setZoneSeconds((prev) => ({ ...prev, [s.zone]: (prev[s.zone] ?? 0) + capped }));
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
 
   useEffect(() => {
     if (!isSessionActive) return;
@@ -765,14 +884,14 @@ export default function App() {
       <div
         style={{
           position: 'fixed',
-          top: 14,
-          left: 16,
-          right: 16,
+          top: 'calc(10px + env(safe-area-inset-top, 0px))',
+          left: 12,
+          right: 12,
           zIndex: 20,
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'flex-start',
-          gap: 12,
+          gap: 10,
           pointerEvents: 'none',
         }}
       >
@@ -955,7 +1074,14 @@ export default function App() {
 
       {/* Bottom-left analog movement joystick */}
       {showJoystick && (
-        <div style={{ position: 'fixed', left: 18, bottom: 72, zIndex: 20 }}>
+        <div
+          style={{
+            position: 'fixed',
+            left: 14,
+            bottom: 'calc(68px + env(safe-area-inset-bottom, 0px))',
+            zIndex: 20,
+          }}
+        >
           <VirtualJoystick
             onChange={(dx, dy) => {
               joystickRef.current = { x: dx, y: dy };
@@ -964,9 +1090,10 @@ export default function App() {
         </div>
       )}
 
-      {/* Subtle hint hidden when sitting prompt or bottom popover is open so they never overlap */}
+      {/* Subtle hint hidden on mobile or when sitting prompt / bottom popover is open */}
       {!nearSeat && !seatedSpot && !navMenu && (
         <div
+          className="desktop-hint-pill"
           style={{
             position: 'fixed',
             right: 18,
@@ -1013,9 +1140,9 @@ export default function App() {
       <div
         style={{
           position: 'fixed',
-          left: 14,
-          right: 14,
-          bottom: 14,
+          left: 8,
+          right: 8,
+          bottom: 'calc(10px + env(safe-area-inset-bottom, 0px))',
           zIndex: 20,
           display: 'flex',
           flexDirection: 'column',
@@ -1276,9 +1403,9 @@ export default function App() {
           </div>
         )}
 
-        {/* Single Clean Row: ONLY 4 Main Navigation Links */}
+        {/* Single Clean Row: Responsive Mobile Navigation Bar */}
         <div
-          className="hud-pill"
+          className="hud-pill mobile-bottom-nav"
           style={{
             pointerEvents: 'auto',
             display: 'flex',

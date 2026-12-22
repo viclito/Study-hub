@@ -69,3 +69,64 @@ select {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* Mobile-responsive HUD & Avatar Customizer */
+.mobile-bottom-nav {
+  max-width: calc(100vw - 16px);
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.mobile-bottom-nav::-webkit-scrollbar {
+  display: none;
+}
+.mobile-bottom-nav > button {
+  flex: 0 0 auto;
+}
+
+.avatar-customizer-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) minmax(290px, 1.35fr);
+  gap: 16px;
+  min-height: 400px;
+  overflow: hidden;
+}
+
+.avatar-preview-stage {
+  background: var(--card);
+  border: 1.5px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+  position: relative;
+  min-height: 220px;
+}
+
+@media (max-width: 720px) {
+  .mobile-bottom-nav {
+    gap: 4px !important;
+    padding: 5px 6px !important;
+  }
+  .mobile-bottom-nav > button {
+    padding: 7px 9px !important;
+    font-size: 11px !important;
+    gap: 4px !important;
+  }
+  .desktop-hint-pill {
+    display: none !important;
+  }
+  .avatar-customizer-modal {
+    padding: 12px !important;
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 20px) !important;
+  }
+  .avatar-customizer-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: 220px 1fr;
+    gap: 10px;
+    min-height: 0;
+  }
+  .avatar-preview-stage {
+    height: 220px;
+    min-height: 220px;
+  }
+}
