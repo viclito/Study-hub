@@ -1,0 +1,8 @@
+# Cozy Rounded Lounge Beanbag
+base = sphere(0.52, segs=28, rings=18, at=(0, 0, 0.34))
+  | scale(1.08, 1.05, 0.66)
+  | mat("beanbag_teal", color=(0.28, 0.63, 0.60), roughness=0.9)
+
+back = sphere(0.38, segs=24, rings=14, at=(0, -0.22, 0.56))
+  | scale(1.12, 0.8, 0.92)
+  | mat("beanbag_teal_hi", color=(0.35, 0.70, 0.67), roughness=0.9)

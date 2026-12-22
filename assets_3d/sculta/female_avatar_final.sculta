@@ -1,0 +1,392 @@
+# StudyHub Female 3D Avatar — Sculta Turnaround Build (Z-up, front = -Y, ground = z=0)
+# Strict exclusions: NO glasses, NO headphones, NO hat, NO extra props, NO floating text.
+# Multi-part named GLB assembly grouped under avatar/{body,face,hair,shirt,jacket,pants,sneakers}.
+
+def rx_ring(rx, ry, cx=0, cy=0, n=32) = [(cx + rx * cos(2*pi*i/n), cy + ry * sin(2*pi*i/n)) for i in range(n)]
+def rrect_ring(hx, hy, cx=0, cy=0, n=28) = [(cx + hx * sqrt(abs(cos(2*pi*i/n))) * (cos(2*pi*i/n) / (abs(cos(2*pi*i/n)) + 0.0001)), cy + hy * sqrt(abs(sin(2*pi*i/n))) * (sin(2*pi*i/n) / (abs(sin(2*pi*i/n)) + 0.0001))) for i in range(n)]
+
+# Curved ribbon cross-section for smooth layered hair drape (NO tubes/horns)
+def hair_arc_ring(r_in, r_out, a0, a1, n=18) = [(r_out * sin(a0 + (a1-a0)*i/n), r_out * cos(a0 + (a1-a0)*i/n)) for i in range(n+1)] + [(r_in * sin(a1 - (a1-a0)*i/n), r_in * cos(a1 - (a1-a0)*i/n)) for i in range(n+1)]
+
+# EXACT HEX PALETTE
+_skin          = (0.941, 0.796, 0.706)   # #F0CBB4
+_eye_brown     = (0.231, 0.165, 0.133)   # #3B2A22
+_lip_rose      = (0.788, 0.482, 0.447)   # #C97B72
+_hair          = (0.290, 0.208, 0.165)   # #4A352A
+_hair_shade    = (0.220, 0.155, 0.122)
+_white         = (0.961, 0.961, 0.961)   # #F5F5F5
+_teal          = (0.294, 0.557, 0.600)   # #4B8E99
+_charcoal      = (0.231, 0.263, 0.278)   # #3B4347
+_charcoal_dark = (0.178, 0.204, 0.218)
+_brass         = (0.784, 0.635, 0.290)   # #C8A24A
+_pants         = (0.275, 0.282, 0.290)   # #46484A
+_pants_dark    = (0.204, 0.212, 0.220)
+_gum           = (0.722, 0.545, 0.345)   # #B88B58
+_sclera        = (0.965, 0.955, 0.940)
+
+# ==============================================================================
+# 1. SKIN, BODY & FACE (#F0CBB4, #3B2A22, #C97B72)
+# ==============================================================================
+skin_neck = loft([
+    (1.34, rx_ring(0.060, 0.056, 0, 0.004, 28)),
+    (1.40, rx_ring(0.048, 0.046, 0, 0.002, 28)),
+    (1.45, rx_ring(0.045, 0.045, 0, -0.002, 28)),
+    (1.49, rx_ring(0.050, 0.048, 0, -0.006, 28)),
+], t=0) | smooth(angle=65) | mat("skin_neck", color=_skin, roughness=0.58) | group("avatar/body")
+
+# Smooth oval head with defined tapered chin & jaw
+skin_head = loft([
+    (1.452, rx_ring(0.020, 0.019, 0, -0.044, 36)),
+    (1.466, rx_ring(0.038, 0.042, 0, -0.034, 36)),
+    (1.486, rx_ring(0.058, 0.064, 0, -0.020, 36)),
+    (1.515, rx_ring(0.072, 0.080, 0, -0.010, 36)),
+    (1.552, rx_ring(0.080, 0.090, 0, -0.003, 36)),
+    (1.592, rx_ring(0.083, 0.095, 0, 0.002, 36)),
+    (1.628, rx_ring(0.079, 0.091, 0, 0.006, 36)),
+    (1.656, rx_ring(0.064, 0.076, 0, 0.008, 36)),
+    (1.674, rx_ring(0.038, 0.046, 0, 0.008, 36)),
+    (1.682, rx_ring(0.012, 0.014, 0, 0.008, 36)),
+], t=0) | smooth(angle=70) | mat("skin_head", color=_skin, roughness=0.56) | group("avatar/face")
+
+# Subtle sculpted ears
+def make_ear(s) = sphere(0.018, segs=16, rings=12) | scale(0.45, 0.72, 1.15) | move(s*0.080, 0.008, 1.548) | smooth(angle=65)
+face_ear_l = make_ear(-1) | mat("face_ear_l", color=_skin, roughness=0.58) | group("avatar/face")
+face_ear_r = make_ear(1) | mat("face_ear_r", color=_skin, roughness=0.58) | group("avatar/face")
+
+# Subtle small sculpted nose (soft curved bridge + tiny tip)
+face_nose = loft([
+    (1.514, rx_ring(0.0085, 0.008, 0, -0.095, 16)),
+    (1.522, rx_ring(0.0095, 0.011, 0, -0.098, 16)),
+    (1.542, rx_ring(0.0068, 0.007, 0, -0.091, 16)),
+    (1.564, rx_ring(0.0052, 0.004, 0, -0.086, 16)),
+], t=0) | smooth(angle=65) | mat("face_nose", color=_skin, roughness=0.56) | group("avatar/face")
+
+# Almond dark brown eyes (#3B2A22) — sclera + iris + soft upper lash line + gentle eyebrows
+def make_sclera(s) = sphere(0.015, segs=22, rings=14) | scale(1.24, 0.42, 0.60) | rot(0, 0, s*-6) | move(s*0.032, -0.083, 1.560) | smooth(angle=65)
+def make_iris(s) = sphere(0.0102, segs=22, rings=14) | scale(1.04, 0.36, 0.84) | move(s*0.032, -0.088, 1.560) | smooth(angle=65)
+def make_lash(s) = sweep(rx_ring(0.0024, 0.0026, 0, 0, 10), [
+    (s*0.016, -0.085, 1.563),
+    (s*0.032, -0.089, 1.568),
+    (s*0.049, -0.082, 1.564),
+], scale_end=0.72) | smooth(angle=55)
+def make_brow(s) = sweep(rx_ring(0.0034, 0.0028, 0, 0, 10), [
+    (s*0.012, -0.085, 1.586),
+    (s*0.031, -0.088, 1.592),
+    (s*0.050, -0.079, 1.587),
+], scale_end=0.62) | smooth(angle=55)
+
+face_sclera_l = make_sclera(-1) | mat("face_sclera_l", color=_sclera, roughness=0.25) | group("avatar/face")
+face_sclera_r = make_sclera(1) | mat("face_sclera_r", color=_sclera, roughness=0.25) | group("avatar/face")
+face_eye_l = make_iris(-1) | mat("face_eye_brown_l", color=_eye_brown, roughness=0.18) | group("avatar/face")
+face_eye_r = make_iris(1) | mat("face_eye_brown_r", color=_eye_brown, roughness=0.18) | group("avatar/face")
+face_lash_l = make_lash(-1) | mat("face_lash_l", color=_eye_brown, roughness=0.65) | group("avatar/face")
+face_lash_r = make_lash(1) | mat("face_lash_r", color=_eye_brown, roughness=0.65) | group("avatar/face")
+face_brow_l = make_brow(-1) | mat("face_brow_l", color=_hair, roughness=0.82) | group("avatar/face")
+face_brow_r = make_brow(1) | mat("face_brow_r", color=_hair, roughness=0.82) | group("avatar/face")
+
+# Soft muted rose lips (#C97B72) — natural subtle horizontal sculpted lips (NO cartoon U-smile)
+face_upper_lip = sweep(rx_ring(0.0046, 0.0038, 0, 0, 12), [
+    (-0.020, -0.078, 1.498),
+    (-0.008, -0.086, 1.500),
+    (0.000, -0.087, 1.4985),
+    (0.008, -0.086, 1.500),
+    (0.020, -0.078, 1.498),
+], scale_end=0.82) | smooth(angle=65) | mat("face_upper_lip", color=_lip_rose, roughness=0.52) | group("avatar/face")
+
+face_lower_lip = sweep(rx_ring(0.0052, 0.0042, 0, 0, 12), [
+    (-0.017, -0.079, 1.495),
+    (0.000, -0.086, 1.493),
+    (0.017, -0.079, 1.495),
+], scale_end=0.78) | smooth(angle=65) | mat("face_lower_lip", color=_lip_rose, roughness=0.48) | group("avatar/face")
+
+# Exposed skin strip at ankles (z: 0.110..0.198)
+def make_ankle(s) = loft([
+    (0.110, rx_ring(0.035, 0.039, s*0.105, 0.016, 24)),
+    (0.155, rx_ring(0.033, 0.037, s*0.105, 0.014, 24)),
+    (0.198, rx_ring(0.036, 0.040, s*0.105, 0.014, 24)),
+], t=0) | smooth(angle=65)
+skin_ankle_l = make_ankle(-1) | mat("skin_ankle_l", color=_skin, roughness=0.58) | group("avatar/body")
+skin_ankle_r = make_ankle(1) | mat("skin_ankle_r", color=_skin, roughness=0.58) | group("avatar/body")
+
+# Open sculpted hands aligned cleanly with A-pose cuffs (palms facing torso, thumbs facing forward -Y)
+def make_wrist(s) = sweep(rx_ring(0.025, 0.027, 0, 0, 18), [
+    (s*0.398, 0.002, 0.986),
+    (s*0.422, 0.000, 0.946),
+], scale_end=0.88) | smooth(angle=65)
+
+def make_palm(s) = loft([
+    (-0.078, rx_ring(0.012, 0.030, 0, 0, 18)),
+    (-0.042, rx_ring(0.017, 0.038, 0, 0, 18)),
+    (-0.010, rx_ring(0.020, 0.034, 0, 0, 18)),
+    (0.012, rx_ring(0.022, 0.026, 0, 0, 18)),
+], t=0) | rot(0, s*-22, 0) | move(s*0.422, -0.002, 0.942) | smooth(angle=65)
+
+def make_finger(s, dy, len_d) = sweep(rx_ring(0.0075, 0.0082, 0, 0, 10), [
+    (0, dy, 0.005),
+    (s*0.006, dy, -len_d * 0.52),
+    (s*0.002, dy, -len_d),
+], scale_end=0.72) | rot(0, s*-16, 0) | move(s*0.450, -0.002, 0.870) | smooth(angle=65)
+
+def make_thumb(s) = sweep(rx_ring(0.0105, 0.0105, 0, 0, 12), [
+    (s*0.418, -0.026, 0.920),
+    (s*0.412, -0.056, 0.888),
+    (s*0.408, -0.068, 0.860),
+], scale_end=0.70) | smooth(angle=65)
+
+skin_wrist_l = make_wrist(-1) | mat("skin_wrist_l", color=_skin, roughness=0.58) | group("avatar/body")
+skin_wrist_r = make_wrist(1) | mat("skin_wrist_r", color=_skin, roughness=0.58) | group("avatar/body")
+skin_hand_l = make_palm(-1) | mat("skin_hand_l", color=_skin, roughness=0.58) | group("avatar/body")
+skin_hand_r = make_palm(1) | mat("skin_hand_r", color=_skin, roughness=0.58) | group("avatar/body")
+skin_thumb_l = make_thumb(-1) | mat("skin_thumb_l", color=_skin, roughness=0.58) | group("avatar/body")
+skin_thumb_r = make_thumb(1) | mat("skin_thumb_r", color=_skin, roughness=0.58) | group("avatar/body")
+skin_fingers_l = [make_finger(-1, -0.026, 0.058), make_finger(-1, -0.009, 0.066), make_finger(-1, 0.009, 0.061), make_finger(-1, 0.025, 0.048)] | mat("skin_fingers_l", color=_skin, roughness=0.58) | group("avatar/body")
+skin_fingers_r = [make_finger(1, -0.026, 0.058), make_finger(1, -0.009, 0.066), make_finger(1, 0.009, 0.061), make_finger(1, 0.025, 0.048)] | mat("skin_fingers_r", color=_skin, roughness=0.58) | group("avatar/body")
+
+# ==============================================================================
+# 2. MEDIUM SHOULDER-LENGTH LAYERED BOB HAIR (#4A352A) — SMOOTH SHEETS, NO TUBES/HORNS
+# ==============================================================================
+# Angle convention in hair_arc_ring: 0 = back (+Y), +pi/2 = right (+X), -pi/2 = left (-X), +-pi = front (-Y)
+
+# Continuous smooth crown dome using clean solid rx_ring stations (ZERO self-intersection, full scalp coverage!)
+hair_crown = loft([
+    (1.585, rx_ring(0.090, 0.102, 0, 0.014, 36)),
+    (1.615, rx_ring(0.095, 0.106, 0, 0.012, 36)),
+    (1.644, rx_ring(0.090, 0.102, 0, 0.010, 36)),
+    (1.670, rx_ring(0.074, 0.086, 0, 0.008, 36)),
+    (1.690, rx_ring(0.048, 0.056, 0, 0.008, 36)),
+    (1.702, rx_ring(0.018, 0.022, 0, 0.008, 32)),
+], t=0) | smooth(angle=72) | mat("hair_crown", color=_hair, roughness=0.78) | group("avatar/hair")
+
+# Smooth layered bob drape wrapping sides & back continuously down to collar (tapered softly at nape/ends)
+hair_back_drape = loft([
+    (1.384, hair_arc_ring(0.050, 0.092, -pi*0.50, pi*0.50, 28)),
+    (1.418, hair_arc_ring(0.058, 0.112, -pi*0.60, pi*0.60, 28)),
+    (1.466, hair_arc_ring(0.068, 0.118, -pi*0.66, pi*0.66, 28)),
+    (1.522, hair_arc_ring(0.076, 0.114, -pi*0.70, pi*0.70, 28)),
+    (1.576, hair_arc_ring(0.080, 0.108, -pi*0.74, pi*0.74, 28)),
+    (1.622, hair_arc_ring(0.076, 0.104, -pi*0.78, pi*0.78, 28)),
+], t=0) | move(0, 0.016, 0) | smooth(angle=72) | mat("hair_back_drape", color=_hair, roughness=0.80) | group("avatar/hair")
+
+# Soft layered under-shadow curtain slightly longer at collar nape
+hair_under_layer = loft([
+    (1.370, hair_arc_ring(0.044, 0.082, -pi*0.40, pi*0.40, 22)),
+    (1.410, hair_arc_ring(0.054, 0.100, -pi*0.48, pi*0.48, 22)),
+    (1.466, hair_arc_ring(0.062, 0.104, -pi*0.52, pi*0.52, 22)),
+], t=0) | move(0, 0.022, 0) | smooth(angle=70) | mat("hair_under_layer", color=_hair_shade, roughness=0.84) | group("avatar/hair")
+
+# Smooth cheek-framing layered side locks (ribbon lofts tapering softly toward jawline/collar)
+hair_side_l = loft([
+    (1.404, hair_arc_ring(0.070, 0.094, -pi*0.74, -pi*0.50, 14)),
+    (1.448, hair_arc_ring(0.074, 0.106, -pi*0.76, -pi*0.46, 14)),
+    (1.500, hair_arc_ring(0.078, 0.108, -pi*0.78, -pi*0.46, 14)),
+    (1.555, hair_arc_ring(0.080, 0.106, -pi*0.80, -pi*0.46, 14)),
+    (1.608, hair_arc_ring(0.078, 0.104, -pi*0.86, -pi*0.48, 14)),
+    (1.652, hair_arc_ring(0.066, 0.096, -pi*0.95, -pi*0.52, 14)),
+], t=0) | move(-0.002, 0.004, 0) | smooth(angle=72) | mat("hair_side_l", color=_hair, roughness=0.78) | group("avatar/hair")
+
+hair_side_r = loft([
+    (1.410, hair_arc_ring(0.070, 0.094, pi*0.50, pi*0.74, 14)),
+    (1.454, hair_arc_ring(0.074, 0.106, pi*0.46, pi*0.76, 14)),
+    (1.506, hair_arc_ring(0.078, 0.108, pi*0.46, pi*0.78, 14)),
+    (1.560, hair_arc_ring(0.080, 0.106, pi*0.46, pi*0.81, 14)),
+    (1.612, hair_arc_ring(0.078, 0.104, pi*0.48, pi*0.87, 14)),
+    (1.654, hair_arc_ring(0.066, 0.096, pi*0.52, pi*0.96, 14)),
+], t=0) | move(0.002, 0.004, 0) | smooth(angle=72) | mat("hair_side_r", color=_hair, roughness=0.78) | group("avatar/hair")
+
+# Smooth flat-ribbon curtain bangs parted slightly off-center (covering upper forehead cleanly)
+hair_bang_l = loft([
+    (1.594, hair_arc_ring(0.084, 0.099, -pi*0.90, -pi*0.72, 12)),
+    (1.622, hair_arc_ring(0.082, 0.102, -pi*0.97, -pi*0.72, 12)),
+    (1.648, hair_arc_ring(0.072, 0.098, -pi*1.00, -pi*0.74, 12)),
+    (1.672, hair_arc_ring(0.048, 0.082, -pi*1.00, -pi*0.78, 12)),
+], t=0) | move(-0.001, -0.002, 0) | smooth(angle=72) | mat("hair_bang_l", color=_hair, roughness=0.78) | group("avatar/hair")
+
+hair_bang_r = loft([
+    (1.598, hair_arc_ring(0.084, 0.099, pi*0.72, pi*0.92, 12)),
+    (1.626, hair_arc_ring(0.082, 0.102, pi*0.72, pi*0.98, 12)),
+    (1.650, hair_arc_ring(0.072, 0.098, pi*0.74, pi*1.00, 12)),
+    (1.672, hair_arc_ring(0.048, 0.082, pi*0.78, pi*1.00, 12)),
+], t=0) | move(0.003, -0.002, 0) | smooth(angle=72) | mat("hair_bang_r", color=_hair, roughness=0.78) | group("avatar/hair")
+
+# ==============================================================================
+# 3. INNER WHITE CREW-NECK T-SHIRT (#F5F5F5)
+# ==============================================================================
+inner_shirt = loft([
+    (0.992, rx_ring(0.130, 0.090, 0, 0.008, 32)),
+    (1.035, rx_ring(0.128, 0.090, 0, 0.006, 32)),
+    (1.105, rx_ring(0.136, 0.098, 0, 0.002, 32)),
+    (1.185, rx_ring(0.148, 0.106, 0, -0.008, 32)),
+    (1.265, rx_ring(0.144, 0.098, 0, -0.006, 32)),
+    (1.325, rx_ring(0.130, 0.084, 0, 0.000, 32)),
+    (1.362, rx_ring(0.080, 0.066, 0, 0.000, 32)),
+], t=0) | smooth(angle=65) | mat("inner_shirt_white", color=_white, roughness=0.82) | group("avatar/shirt")
+
+shirt_collar = torus(0.060, 0.0085, segs=32, rings=14) | rot(8, 0, 0) | move(0, 0.002, 1.362) | smooth(angle=65) | mat("inner_shirt_collar", color=_white, roughness=0.84) | group("avatar/shirt")
+
+# ==============================================================================
+# 4. CROPPED UTILITY BOMBER JACKET (Teal #4B8E99 + Charcoal #3B4347 + Brass #C8A24A)
+# ==============================================================================
+_front_cut = box(0.092, 0.22, 0.50, z0=1.00, at=(0, -0.14, 0))
+_yoke_cut = box(0.112, 0.22, 0.30, z0=1.24, at=(0, -0.14, 0))
+
+jacket_waist_hem = loft([
+    (1.028, rx_ring(0.146, 0.104, 0, 0.008, 36)),
+    (1.055, rx_ring(0.156, 0.112, 0, 0.006, 36)),
+    (1.080, rx_ring(0.158, 0.112, 0, 0.006, 36)),
+], t=0) | cut(_front_cut) | smooth(angle=55) | mat("jacket_hem_charcoal", color=_charcoal_dark, roughness=0.86) | group("avatar/jacket")
+
+jacket_lower_body = loft([
+    (1.074, rx_ring(0.160, 0.114, 0, 0.006, 36)),
+    (1.135, rx_ring(0.166, 0.120, 0, 0.002, 36)),
+    (1.200, rx_ring(0.172, 0.124, 0, -0.002, 36)),
+    (1.268, rx_ring(0.174, 0.120, 0, 0.000, 36)),
+], t=0) | cut(_front_cut) | smooth(angle=60) | mat("jacket_body_charcoal", color=_charcoal, roughness=0.76) | group("avatar/jacket")
+
+jacket_upper_yoke = loft([
+    (1.262, rx_ring(0.176, 0.122, 0, 0.000, 36)),
+    (1.305, rx_ring(0.180, 0.114, 0, 0.004, 36)),
+    (1.348, rx_ring(0.184, 0.098, 0, 0.008, 36)),
+    (1.382, rx_ring(0.096, 0.074, 0, 0.008, 36)),
+], t=0) | cut(_yoke_cut) | smooth(angle=62) | mat("jacket_yoke_teal", color=_teal, roughness=0.70) | group("avatar/jacket")
+
+jacket_collar_teal = loft([
+    (1.368, rx_ring(0.090, 0.080, 0, 0.008, 32)),
+    (1.402, rx_ring(0.084, 0.076, 0, 0.008, 32)),
+    (1.430, rx_ring(0.082, 0.074, 0, 0.008, 32)),
+], t=0) | cut(box(0.095, 0.14, 0.15, z0=1.35, at=(0, -0.09, 0))) | cut(cyl(0.068, 0.16, segs=28, z0=1.34, at=(0, 0.004, 0))) | smooth(angle=55) | mat("jacket_collar_teal", color=_teal, roughness=0.72) | group("avatar/jacket")
+
+def make_front_zip(s) = sweep(rrect_ring(0.006, 0.007, 0, 0, 12), [
+    (s*0.048, -0.105, 1.032),
+    (s*0.048, -0.118, 1.135),
+    (s*0.050, -0.120, 1.245),
+    (s*0.057, -0.102, 1.335),
+    (s*0.059, -0.076, 1.385),
+], scale_end=0.95) | smooth(angle=45)
+jacket_zip_l = make_front_zip(-1) | mat("jacket_zip_brass_l", color=_brass, metallic=0.82, roughness=0.28) | group("avatar/jacket")
+jacket_zip_r = make_front_zip(1) | mat("jacket_zip_brass_r", color=_brass, metallic=0.82, roughness=0.28) | group("avatar/jacket")
+
+def make_chest_pocket(s) = box(0.072, 0.024, 0.092) | bevel(all, 0.005, segs=2) | rot(-5, 0, s*-22) | move(s*0.106, -0.106, 1.215) | smooth(angle=45)
+def make_chest_flap(s) = box(0.076, 0.028, 0.028) | bevel(all, 0.004, segs=2) | rot(-5, 0, s*-22) | move(s*0.108, -0.110, 1.252) | smooth(angle=45)
+def make_chest_zip(s) = box(0.009, 0.012, 0.060) | bevel(all, 0.002, segs=2) | rot(-5, 0, s*-22) | move(s*0.092, -0.123, 1.210) | smooth(angle=45)
+def make_lower_welt(s) = box(0.066, 0.016, 0.016) | bevel(all, 0.003, segs=2) | rot(0, s*-38, s*-20) | move(s*0.122, -0.104, 1.116)
+
+jacket_chest_pockets = [make_chest_pocket(-1), make_chest_pocket(1), make_chest_flap(-1), make_chest_flap(1)] | mat("jacket_chest_pockets", color=_charcoal_dark, roughness=0.80) | group("avatar/jacket")
+jacket_chest_zips = [make_chest_zip(-1), make_chest_zip(1)] | mat("jacket_chest_zips_brass", color=_brass, metallic=0.82, roughness=0.28) | group("avatar/jacket")
+jacket_welt_pockets = [make_lower_welt(-1), make_lower_welt(1)] | mat("jacket_welt_pockets", color=_charcoal_dark, roughness=0.82) | group("avatar/jacket")
+
+# Tailored smooth rounded shoulders (compact, natural slope — NO bulky pads)
+def make_shoulder_cap(s) = sphere(0.062, segs=28, rings=18) | scale(1.02, 0.94, 0.96) | move(s*0.162, 0.008, 1.314) | smooth(angle=65)
+def make_sleeve(s) = sweep(rx_ring(0.058, 0.058, 0, 0, 26), [
+    (s*0.156, 0.008, 1.314),
+    (s*0.236, 0.012, 1.236),
+    (s*0.306, 0.012, 1.140),
+    (s*0.362, 0.004, 1.045),
+    (s*0.394, -0.002, 0.990),
+], scale_end=0.76) | smooth(angle=65)
+def make_cuff(s) = sweep(rx_ring(0.044, 0.044, 0, 0, 24), [
+    (s*0.386, 0.001, 1.006),
+    (s*0.408, -0.005, 0.966),
+], scale_end=0.84) | smooth(angle=55)
+def make_sleeve_pocket(s) = box(0.022, 0.056, 0.086) | bevel(all, 0.005, segs=2) | rot(0, s*-35, 0) | move(s*0.294, 0.012, 1.240) | smooth(angle=45)
+
+jacket_sleeve_l = [make_shoulder_cap(-1), make_sleeve(-1)] | mat("jacket_sleeve_teal_l", color=_teal, roughness=0.72) | group("avatar/jacket")
+jacket_sleeve_r = [make_shoulder_cap(1), make_sleeve(1)] | mat("jacket_sleeve_teal_r", color=_teal, roughness=0.72) | group("avatar/jacket")
+jacket_cuff_l = make_cuff(-1) | mat("jacket_cuff_charcoal_l", color=_charcoal_dark, roughness=0.86) | group("avatar/jacket")
+jacket_cuff_r = make_cuff(1) | mat("jacket_cuff_charcoal_r", color=_charcoal_dark, roughness=0.86) | group("avatar/jacket")
+jacket_sleeve_pocket_l = make_sleeve_pocket(-1) | mat("jacket_sleeve_pocket_l", color=_charcoal_dark, roughness=0.82) | group("avatar/jacket")
+jacket_sleeve_pocket_r = make_sleeve_pocket(1) | mat("jacket_sleeve_pocket_r", color=_charcoal_dark, roughness=0.82) | group("avatar/jacket")
+
+# ==============================================================================
+# 5. CARGO JOGGER PANTS (#46484A)
+# ==============================================================================
+pants_pelvis = loft([
+    (0.775, rx_ring(0.118, 0.102, 0, 0.016, 32)),
+    (0.845, rx_ring(0.168, 0.120, 0, 0.024, 32)),
+    (0.905, rx_ring(0.164, 0.114, 0, 0.018, 32)),
+    (0.960, rx_ring(0.144, 0.100, 0, 0.012, 32)),
+    (1.005, rx_ring(0.132, 0.090, 0, 0.008, 32)),
+], t=0) | smooth(angle=65) | mat("pants_pelvis_charcoal", color=_pants, roughness=0.86) | group("avatar/pants")
+
+pants_waistband = loft([
+    (0.978, rx_ring(0.140, 0.096, 0, 0.010, 32)),
+    (1.008, rx_ring(0.136, 0.094, 0, 0.008, 32)),
+], t=0) | smooth(angle=55) | mat("pants_waistband", color=_pants_dark, roughness=0.88) | group("avatar/pants")
+
+def make_pant_leg(s) = loft([
+    (0.185, rx_ring(0.044, 0.048, s*0.105, 0.014, 28)),
+    (0.225, rx_ring(0.056, 0.062, s*0.105, 0.014, 28)),
+    (0.320, rx_ring(0.066, 0.072, s*0.104, 0.016, 28)),
+    (0.420, rx_ring(0.064, 0.070, s*0.102, 0.012, 28)),
+    (0.495, rx_ring(0.068, 0.074, s*0.099, 0.004, 28)),
+    (0.585, rx_ring(0.084, 0.088, s*0.095, 0.004, 28)),
+    (0.700, rx_ring(0.095, 0.098, s*0.090, 0.010, 28)),
+    (0.815, rx_ring(0.098, 0.102, s*0.085, 0.018, 28)),
+    (0.875, rx_ring(0.092, 0.098, s*0.080, 0.022, 28)),
+], t=0) | smooth(angle=65)
+
+def make_ankle_cuff(s) = loft([
+    (0.175, rx_ring(0.046, 0.050, s*0.105, 0.014, 28)),
+    (0.212, rx_ring(0.048, 0.052, s*0.105, 0.014, 28)),
+], t=0) | smooth(angle=55)
+
+def make_cargo_pocket(s) = box(0.036, 0.118, 0.155) | bevel(all, 0.008, segs=3) | rot(0, s*-5, 0) | move(s*0.184, 0.006, 0.650) | smooth(angle=50)
+def make_cargo_flap(s) = box(0.042, 0.124, 0.036) | bevel(all, 0.006, segs=2) | rot(0, s*-5, 0) | move(s*0.189, 0.006, 0.718) | smooth(angle=45)
+def make_back_pocket(s) = box(0.092, 0.018, 0.016) | bevel(all, 0.003, segs=2) | move(s*0.072, 0.126, 0.915)
+
+pants_leg_l = make_pant_leg(-1) | mat("pants_leg_l", color=_pants, roughness=0.86) | group("avatar/pants")
+pants_leg_r = make_pant_leg(1) | mat("pants_leg_r", color=_pants, roughness=0.86) | group("avatar/pants")
+pants_cuff_l = make_ankle_cuff(-1) | mat("pants_cuff_l", color=_pants_dark, roughness=0.88) | group("avatar/pants")
+pants_cuff_r = make_ankle_cuff(1) | mat("pants_cuff_r", color=_pants_dark, roughness=0.88) | group("avatar/pants")
+pants_cargo_l = [make_cargo_pocket(-1), make_cargo_flap(-1)] | mat("pants_cargo_l", color=_pants_dark, roughness=0.88) | group("avatar/pants")
+pants_cargo_r = [make_cargo_pocket(1), make_cargo_flap(1)] | mat("pants_cargo_r", color=_pants_dark, roughness=0.88) | group("avatar/pants")
+pants_back_pockets = [make_back_pocket(-1), make_back_pocket(1)] | mat("pants_back_pockets", color=_pants_dark, roughness=0.88) | group("avatar/pants")
+
+# ==============================================================================
+# 6. HIGH-TOP SNEAKERS (White #F5F5F5, Teal #4B8E99, Gum Sole #B88B58, z=0)
+# ==============================================================================
+def make_sole(s) = loft([
+    (0.000, rrect_ring(0.049, 0.118, s*0.105, -0.042, 28)),
+    (0.015, rrect_ring(0.050, 0.119, s*0.105, -0.042, 28)),
+], t=0) | smooth(angle=45)
+
+def make_midsole(s) = loft([
+    (0.014, rrect_ring(0.048, 0.116, s*0.105, -0.042, 28)),
+    (0.036, rrect_ring(0.047, 0.114, s*0.105, -0.042, 28)),
+], t=0) | smooth(angle=45)
+
+def make_upper_white(s) = loft([
+    (0.034, rrect_ring(0.045, 0.110, s*0.105, -0.040, 28)),
+    (0.068, rrect_ring(0.043, 0.098, s*0.105, -0.030, 28)),
+    (0.095, rrect_ring(0.041, 0.062, s*0.105, 0.002, 28)),
+    (0.116, rrect_ring(0.041, 0.048, s*0.105, 0.014, 28)),
+], t=0) | smooth(angle=55)
+
+def make_teal_collar(s) = loft([
+    (0.092, rx_ring(0.045, 0.052, s*0.105, 0.014, 26)),
+    (0.128, rx_ring(0.045, 0.052, s*0.105, 0.014, 26)),
+], t=0) | smooth(angle=55)
+
+def make_teal_heel(s) = loft([
+    (0.034, rrect_ring(0.048, 0.044, s*0.105, 0.032, 24)),
+    (0.072, rrect_ring(0.046, 0.040, s*0.105, 0.034, 24)),
+    (0.096, rrect_ring(0.045, 0.038, s*0.105, 0.034, 24)),
+], t=0) | smooth(angle=55)
+
+def make_teal_toe(s) = loft([
+    (0.034, rx_ring(0.047, 0.048, s*0.105, -0.104, 24)),
+    (0.056, rx_ring(0.044, 0.042, s*0.105, -0.104, 24)),
+], t=0) | smooth(angle=55)
+
+def make_teal_side(s) = box(0.008, 0.088, 0.018) | bevel(all, 0.002, segs=1) | rot(-14, 0, 0) | move(s*0.148, -0.022, 0.056)
+def make_lace(s, i) = box(0.052, 0.012, 0.009) | bevel(all, 0.002, segs=1) | rot(36, 0, 0) | move(s*0.105, -0.048 + i*0.016, 0.078 + i*0.012)
+
+sneaker_sole_l = make_sole(-1) | mat("sneaker_sole_gum_l", color=_gum, roughness=0.90) | group("avatar/sneakers")
+sneaker_sole_r = make_sole(1) | mat("sneaker_sole_gum_r", color=_gum, roughness=0.90) | group("avatar/sneakers")
+sneaker_midsole_l = make_midsole(-1) | mat("sneaker_midsole_white_l", color=_white, roughness=0.60) | group("avatar/sneakers")
+sneaker_midsole_r = make_midsole(1) | mat("sneaker_midsole_white_r", color=_white, roughness=0.60) | group("avatar/sneakers")
+sneaker_upper_l = make_upper_white(-1) | mat("sneaker_upper_white_l", color=_white, roughness=0.52) | group("avatar/sneakers")
+sneaker_upper_r = make_upper_white(1) | mat("sneaker_upper_white_r", color=_white, roughness=0.52) | group("avatar/sneakers")
+sneaker_teal_l = [make_teal_collar(-1), make_teal_heel(-1), make_teal_toe(-1), make_teal_side(-1)] | mat("sneaker_teal_l", color=_teal, roughness=0.55) | group("avatar/sneakers")
+sneaker_teal_r = [make_teal_collar(1), make_teal_heel(1), make_teal_toe(1), make_teal_side(1)] | mat("sneaker_teal_r", color=_teal, roughness=0.55) | group("avatar/sneakers")
+sneaker_laces_l = [make_lace(-1, i) for i in range(4)] | mat("sneaker_laces_l", color=_white, roughness=0.80) | group("avatar/sneakers")
+sneaker_laces_r = [make_lace(1, i) for i in range(4)] | mat("sneaker_laces_r", color=_white, roughness=0.80) | group("avatar/sneakers")

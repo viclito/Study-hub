@@ -1,0 +1,42 @@
+# Long Walnut Group Meeting Conference Table + 6 Chairs
+top = box(4.2, 1.45, 0.065, z0=0.72)
+  | bevel(outer_rim, 0.02, segs=2)
+  | mat("walnut", color=(0.56, 0.39, 0.24), roughness=0.42)
+
+ped_l = box(0.18, 0.85, 0.72, z0=0, at=(-1.35, 0, 0))
+  | bevel(vertical, 0.02, segs=2)
+  | mat("steel_dark", color=(0.20, 0.22, 0.25), metallic=0.78, roughness=0.32)
+
+ped_r = box(0.18, 0.85, 0.72, z0=0, at=(1.35, 0, 0))
+  | bevel(vertical, 0.02, segs=2)
+  | mat("steel_dark", color=(0.20, 0.22, 0.25), metallic=0.78, roughness=0.32)
+
+chairs_north = [
+  box(0.46, 0.44, 0.06, z0=0.44, at=(cx, -0.98, 0))
+  for cx in [-1.2, 0.0, 1.2]
+] + [
+  box(0.46, 0.06, 0.42, z0=0.50, at=(cx, -1.18, 0))
+  for cx in [-1.2, 0.0, 1.2]
+] | mat("slate_chair", color=(0.23, 0.43, 0.55), roughness=0.8)
+
+chairs_south = [
+  box(0.46, 0.44, 0.06, z0=0.44, at=(cx, 0.98, 0))
+  for cx in [-1.2, 0.0, 1.2]
+] + [
+  box(0.46, 0.06, 0.42, z0=0.50, at=(cx, 1.18, 0))
+  for cx in [-1.2, 0.0, 1.2]
+] | mat("slate_chair", color=(0.23, 0.43, 0.55), roughness=0.8)
+
+chair_bases = [
+  cyl(0.032, 0.44, segs=12, z0=0.0, at=(cx, -0.98, 0))
+  for cx in [-1.2, 0.0, 1.2]
+] + [
+  cyl(0.032, 0.44, segs=12, z0=0.0, at=(cx, 0.98, 0))
+  for cx in [-1.2, 0.0, 1.2]
+] + [
+  cyl(0.24, 0.03, segs=20, z0=0.0, at=(cx, -0.98, 0))
+  for cx in [-1.2, 0.0, 1.2]
+] + [
+  cyl(0.24, 0.03, segs=20, z0=0.0, at=(cx, 0.98, 0))
+  for cx in [-1.2, 0.0, 1.2]
+] | mat("steel_dark", color=(0.20, 0.22, 0.25), metallic=0.78, roughness=0.32)

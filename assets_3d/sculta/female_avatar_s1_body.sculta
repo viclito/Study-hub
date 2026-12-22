@@ -1,0 +1,97 @@
+# Stage 1: Stylized Female Avatar Base Body & Standard A-Pose (~7 heads tall, Z-up, front = -Y)
+# t=0 creates SOLID watertight lofts. Explicit left/right parts prevent mirror self-union artifacts.
+
+def rx_ring(rx, ry, cx=0, cy=0, n=28) = [(cx + rx * cos(2*pi*i/n), cy + ry * sin(2*pi*i/n)) for i in range(n)]
+
+_skin = (0.941, 0.796, 0.706)
+
+# Torso (pelvis -> slim waist -> ribcage -> bust -> shoulders -> neck base)
+body_torso = loft([
+    (0.79, rx_ring(0.118, 0.095, 0, 0.014, 28)),
+    (0.85, rx_ring(0.162, 0.110, 0, 0.022, 28)),
+    (0.91, rx_ring(0.156, 0.102, 0, 0.014, 28)),
+    (0.97, rx_ring(0.125, 0.086, 0, 0.006, 28)),
+    (1.03, rx_ring(0.118, 0.082, 0, 0.004, 28)),
+    (1.10, rx_ring(0.130, 0.092, 0, 0.000, 28)),
+    (1.18, rx_ring(0.144, 0.104, 0, -0.008, 28)),
+    (1.25, rx_ring(0.148, 0.102, 0, -0.008, 28)),
+    (1.31, rx_ring(0.156, 0.090, 0, -0.002, 28)),
+    (1.355, rx_ring(0.172, 0.072, 0, 0.004, 28)),
+    (1.385, rx_ring(0.082, 0.060, 0, 0.004, 28)),
+], t=0) | smooth(angle=65) | mat("skin_body", color=_skin, roughness=0.58)
+
+# Neck
+body_neck = loft([
+    (1.36, rx_ring(0.058, 0.054, 0, 0.004, 24)),
+    (1.41, rx_ring(0.048, 0.046, 0, 0.002, 24)),
+    (1.46, rx_ring(0.046, 0.046, 0, -0.002, 24)),
+    (1.49, rx_ring(0.052, 0.050, 0, -0.006, 24)),
+], t=0) | smooth(angle=65) | mat("skin_neck", color=_skin, roughness=0.58)
+
+# Smooth oval head (chin z=1.455 .. crown z=1.678)
+body_head = loft([
+    (1.452, rx_ring(0.022, 0.020, 0, -0.038, 28)),
+    (1.472, rx_ring(0.050, 0.056, 0, -0.026, 28)),
+    (1.500, rx_ring(0.070, 0.078, 0, -0.014, 28)),
+    (1.535, rx_ring(0.080, 0.090, 0, -0.006, 28)),
+    (1.575, rx_ring(0.084, 0.096, 0, 0.002, 28)),
+    (1.615, rx_ring(0.082, 0.094, 0, 0.006, 28)),
+    (1.648, rx_ring(0.068, 0.080, 0, 0.008, 28)),
+    (1.668, rx_ring(0.044, 0.052, 0, 0.008, 28)),
+    (1.678, rx_ring(0.014, 0.016, 0, 0.008, 28)),
+], t=0) | smooth(angle=65) | mat("skin_head", color=_skin, roughness=0.56)
+
+# Helper for solid tapered legs & bare feet grounded at z=0
+def make_leg(s) = loft([
+    (0.05, rx_ring(0.040, 0.044, s*0.105, 0.014, 24)),
+    (0.11, rx_ring(0.036, 0.040, s*0.105, 0.012, 24)),
+    (0.18, rx_ring(0.036, 0.040, s*0.105, 0.010, 24)),
+    (0.28, rx_ring(0.050, 0.056, s*0.104, 0.014, 24)),
+    (0.36, rx_ring(0.054, 0.060, s*0.102, 0.016, 24)),
+    (0.46, rx_ring(0.052, 0.056, s*0.099, 0.004, 24)),
+    (0.56, rx_ring(0.066, 0.070, s*0.096, 0.002, 24)),
+    (0.68, rx_ring(0.078, 0.084, s*0.092, 0.006, 24)),
+    (0.80, rx_ring(0.086, 0.094, s*0.088, 0.014, 24)),
+    (0.88, rx_ring(0.082, 0.090, s*0.082, 0.020, 24)),
+], t=0) | smooth(angle=65)
+
+def make_foot(s) = loft([
+    (0.000, rx_ring(0.044, 0.098, s*0.105, -0.035, 22)),
+    (0.028, rx_ring(0.046, 0.100, s*0.105, -0.036, 22)),
+    (0.056, rx_ring(0.042, 0.064, s*0.105, -0.006, 22)),
+    (0.082, rx_ring(0.038, 0.044, s*0.105, 0.012, 22)),
+], t=0) | smooth(angle=65)
+
+body_leg_l = make_leg(-1) | mat("skin_leg_l", color=_skin, roughness=0.58)
+body_leg_r = make_leg(1) | mat("skin_leg_r", color=_skin, roughness=0.58)
+body_foot_l = make_foot(-1) | mat("skin_foot_l", color=_skin, roughness=0.60)
+body_foot_r = make_foot(1) | mat("skin_foot_r", color=_skin, roughness=0.60)
+
+# Standard A-pose Arms (~27° outward from vertical, open hands, thumbs forward toward -Y)
+def make_arm(s) = sweep(rx_ring(0.046, 0.048, 0, 0, 22), [
+    (s*0.165, 0.006, 1.335),
+    (s*0.232, 0.008, 1.240),
+    (s*0.302, 0.006, 1.135),
+    (s*0.365, -0.012, 1.015),
+    (s*0.415, -0.026, 0.918),
+], scale_end=0.62) | smooth(angle=65)
+
+def make_hand(s) = loft([
+    (0.00, rx_ring(0.024, 0.038, 0, 0, 18)),
+    (0.05, rx_ring(0.020, 0.042, 0, 0, 18)),
+    (0.10, rx_ring(0.015, 0.034, 0, 0, 18)),
+    (0.14, rx_ring(0.008, 0.016, 0, 0, 18)),
+], t=0) | rot(0, s*-154, 0) | move(s*0.416, -0.026, 0.918) | smooth(angle=65)
+
+def make_thumb(s) = sweep(rx_ring(0.010, 0.010, 0, 0, 12), [
+    (s*0.408, -0.048, 0.896),
+    (s*0.400, -0.072, 0.866),
+    (s*0.396, -0.080, 0.840),
+], scale_end=0.72) | smooth(angle=65)
+
+body_arm_r = make_arm(1) | mat("skin_arm_r", color=_skin, roughness=0.58)
+body_arm_l = make_arm(-1) | mat("skin_arm_l", color=_skin, roughness=0.58)
+body_hand_r = make_hand(1) | mat("skin_hand_r", color=_skin, roughness=0.58)
+body_hand_l = make_hand(-1) | mat("skin_hand_l", color=_skin, roughness=0.58)
+body_thumb_r = make_thumb(1) | mat("skin_thumb_r", color=_skin, roughness=0.58)
+body_thumb_l = make_thumb(-1) | mat("skin_thumb_l", color=_skin, roughness=0.58)

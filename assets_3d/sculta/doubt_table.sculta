@@ -1,0 +1,39 @@
+# Round Collaborative Table (Doubt Center & Co-Study) with 2 chairs
+top = cyl(0.68, 0.05, segs=36, z0=0.71, at=(0, 0, 0))
+  | bevel(top_rim, 0.012, segs=2)
+  | mat("oak", color=(0.76, 0.56, 0.35), roughness=0.46)
+
+pedestal = cyl(0.055, 0.71, segs=24, z0=0.0, at=(0, 0, 0))
+  | mat("steel", color=(0.24, 0.27, 0.30), metallic=0.72, roughness=0.32)
+
+foot = cyl(0.36, 0.03, segs=32, z0=0.0, at=(0, 0, 0))
+  | mat("steel", color=(0.24, 0.27, 0.30), metallic=0.72, roughness=0.32)
+
+notebook = box(0.26, 0.34, 0.012, z0=0.76, at=(-0.16, 0.05, 0))
+  | mat("paper", color=(0.98, 0.96, 0.92), roughness=0.9)
+
+laptop_base = box(0.32, 0.22, 0.016, z0=0.76, at=(0.22, -0.04, 0))
+  | mat("aluminum", color=(0.78, 0.80, 0.82), metallic=0.85, roughness=0.28)
+
+laptop_screen = box(0.32, 0.014, 0.21, z0=0.77, at=(0.22, -0.15, 0))
+  | mat("screen", color=(0.22, 0.29, 0.35), roughness=0.2)
+
+chair_l_seat = box(0.42, 0.42, 0.05, z0=0.44, at=(-0.92, 0, 0))
+  | bevel(top_rim, 0.014, segs=2)
+  | mat("terracotta", color=(0.82, 0.48, 0.28), roughness=0.82)
+chair_l_back = box(0.05, 0.42, 0.36, z0=0.48, at=(-1.12, 0, 0))
+  | bevel(outer_rim, 0.014, segs=2)
+  | mat("terracotta", color=(0.82, 0.48, 0.28), roughness=0.82)
+chair_l_leg = cyl(0.028, 0.44, segs=16, z0=0.0, at=(-0.92, 0, 0))
+  | add(cyl(0.22, 0.028, segs=20, z0=0.0, at=(-0.92, 0, 0)))
+  | mat("steel", color=(0.24, 0.27, 0.30), metallic=0.7, roughness=0.35)
+
+chair_r_seat = box(0.42, 0.42, 0.05, z0=0.44, at=(0.92, 0, 0))
+  | bevel(top_rim, 0.014, segs=2)
+  | mat("terracotta", color=(0.82, 0.48, 0.28), roughness=0.82)
+chair_r_back = box(0.05, 0.42, 0.36, z0=0.48, at=(1.12, 0, 0))
+  | bevel(outer_rim, 0.014, segs=2)
+  | mat("terracotta", color=(0.82, 0.48, 0.28), roughness=0.82)
+chair_r_leg = cyl(0.028, 0.44, segs=16, z0=0.0, at=(0.92, 0, 0))
+  | add(cyl(0.22, 0.028, segs=20, z0=0.0, at=(0.92, 0, 0)))
+  | mat("steel", color=(0.24, 0.27, 0.30), metallic=0.7, roughness=0.35)

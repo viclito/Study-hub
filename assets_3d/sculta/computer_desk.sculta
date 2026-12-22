@@ -1,0 +1,31 @@
+# Quiet Study Center Computer Workstation Desk
+top = box(1.25, 0.68, 0.045, z0=0.72)
+  | bevel(outer_rim, 0.012, segs=2)
+  | mat("oak", color=(0.76, 0.56, 0.35), roughness=0.46)
+
+legs = [
+  box(0.045, 0.045, 0.72, z0=0, at=(sx, sy, 0))
+  for (sx, sy) in [(-0.55, -0.27), (0.55, -0.27), (-0.55, 0.27), (0.55, 0.27)]
+] | mat("steel", color=(0.22, 0.25, 0.28), metallic=0.75, roughness=0.35)
+
+stand = box(0.16, 0.14, 0.16, z0=0.765, at=(0, -0.14, 0))
+  | mat("steel", color=(0.22, 0.25, 0.28), metallic=0.8, roughness=0.3)
+
+monitor = box(0.62, 0.035, 0.36, z0=0.92, at=(0, -0.14, 0))
+  | mat("monitor", color=(0.17, 0.19, 0.21), roughness=0.32)
+
+screen = box(0.57, 0.01, 0.31, z0=0.945, at=(0, -0.12, 0))
+  | mat("screen_glow", color=(0.62, 0.81, 0.89), emissive=(0.22, 0.34, 0.42), roughness=0.18)
+
+keyboard = box(0.42, 0.14, 0.018, z0=0.765, at=(0, 0.12, 0))
+  | mat("kb", color=(0.86, 0.87, 0.88), roughness=0.45)
+
+chair_seat = box(0.44, 0.42, 0.05, z0=0.44, at=(0, 0.54, 0))
+  | bevel(top_rim, 0.014, segs=2)
+  | mat("chair_fabric", color=(0.24, 0.43, 0.55), roughness=0.82)
+chair_back = box(0.44, 0.045, 0.38, z0=0.52, at=(0, 0.74, 0))
+  | bevel(outer_rim, 0.014, segs=2)
+  | mat("chair_fabric", color=(0.24, 0.43, 0.55), roughness=0.82)
+chair_leg = cyl(0.028, 0.44, segs=16, z0=0.0, at=(0, 0.54, 0))
+  | add(cyl(0.24, 0.03, segs=20, z0=0.0, at=(0, 0.54, 0)))
+  | mat("steel", color=(0.22, 0.25, 0.28), metallic=0.75, roughness=0.35)

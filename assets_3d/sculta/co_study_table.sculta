@@ -1,0 +1,19 @@
+# Standalone Co-Study Round Table (chairs spawned dynamically around it)
+top = cyl(0.76, 0.05, segs=36, z0=0.71, at=(0, 0, 0))
+  | bevel(top_rim, 0.012, segs=2)
+  | mat("oak", color=(0.76, 0.56, 0.35), roughness=0.46)
+
+pedestal = cyl(0.06, 0.71, segs=24, z0=0.0, at=(0, 0, 0))
+  | mat("steel", color=(0.24, 0.27, 0.30), metallic=0.72, roughness=0.32)
+
+foot = cyl(0.38, 0.03, segs=32, z0=0.0, at=(0, 0, 0))
+  | mat("steel", color=(0.24, 0.27, 0.30), metallic=0.72, roughness=0.32)
+
+notebook = box(0.26, 0.34, 0.012, z0=0.76, at=(-0.16, 0.05, 0))
+  | mat("paper", color=(0.98, 0.96, 0.92), roughness=0.9)
+
+laptop_base = box(0.32, 0.22, 0.016, z0=0.76, at=(0.22, -0.04, 0))
+  | mat("aluminum", color=(0.78, 0.80, 0.82), metallic=0.85, roughness=0.28)
+
+laptop_screen = box(0.32, 0.014, 0.21, z0=0.77, at=(0.22, -0.15, 0))
+  | mat("screen", color=(0.22, 0.29, 0.35), roughness=0.2)

@@ -1,0 +1,28 @@
+# Exam Hall Desk + Upholstered Student Chair (Z-up, metres; exports Y-up GLB)
+desk_top = box(1.2, 0.65, 0.045, z0=0.72)
+  | bevel(outer_rim, 0.012, segs=2)
+  | mat("oak", color=(0.76, 0.56, 0.35), roughness=0.48)
+
+legs = [
+  box(0.045, 0.045, 0.72, z0=0, at=(sx, sy, 0))
+  for (sx, sy) in [(-0.52, -0.26), (0.52, -0.26), (-0.52, 0.26), (0.52, 0.26)]
+] | mat("steel", color=(0.24, 0.27, 0.30), metallic=0.7, roughness=0.35)
+
+brace_back = box(1.04, 0.03, 0.14, z0=0.48, at=(0, -0.26, 0))
+  | mat("steel", color=(0.24, 0.27, 0.30), metallic=0.7, roughness=0.35)
+
+sheet = box(0.28, 0.36, 0.004, z0=0.765, at=(0.0, 0.02, 0))
+  | mat("paper", color=(0.98, 0.96, 0.92), roughness=0.9)
+
+chair_seat = box(0.44, 0.42, 0.05, z0=0.44, at=(0, 0.52, 0))
+  | bevel(top_rim, 0.014, segs=2)
+  | mat("chair_fabric", color=(0.29, 0.49, 0.61), roughness=0.82)
+
+chair_back = box(0.44, 0.045, 0.36, z0=0.52, at=(0, 0.72, 0))
+  | bevel(outer_rim, 0.014, segs=2)
+  | mat("chair_fabric", color=(0.29, 0.49, 0.61), roughness=0.82)
+
+chair_legs = [
+  cyl(0.018, 0.44, segs=16, z0=0.0, at=(cx, cy, 0))
+  for (cx, cy) in [(-0.18, 0.35), (0.18, 0.35), (-0.18, 0.69), (0.18, 0.69)]
+] | mat("steel", color=(0.24, 0.27, 0.30), metallic=0.7, roughness=0.35)

@@ -1,0 +1,1452 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BarChart3,
+  ChevronDown,
+  ChevronUp,
+  Compass,
+  Gamepad2,
+  GraduationCap,
+  HelpCircle,
+  LayoutGrid,
+  User,
+  Users,
+} from 'lucide-react';
+import { AnalyticsModal } from './components/AnalyticsModal';
+import { AvatarCustomizerModal } from './components/AvatarCustomizerModal';
+import { DoubtWhiteboardModal } from './components/DoubtWhiteboardModal';
+import { LecturerControlModal } from './components/LecturerControlModal';
+import { RoomAccessModal } from './components/RoomAccessModal';
+import { VirtualJoystick } from './components/VirtualJoystick';
+import {
+  archiveHallApi,
+  AuthSession,
+  connectStudyHubStomp,
+  createHallApi,
+  dtoToHallSettings,
+  fetchActiveHalls,
+  LivePeerState,
+  loginGuestSession,
+  publishAvatarMove,
+  saveAvatarApi,
+  updateHallApi,
+} from './net/studyHubNet';
+import { getCrowdSeatedSeatIds, MAX_LOBBY_CAPACITY } from './world/CrowdManager';
+import { CO_STUDY_AREAS, computeCoStudyChairs, createOverflowSeatForZone, OverflowSeatDef, SEATS } from './world/layout';
+import type { Client } from '@stomp/stompjs';
+import { StudyHubScene, WalkGoalTarget } from './world/StudyHubScene';
+import {
+  AvatarConfig,
+  DEFAULT_AVATAR,
+  DoubtTicket,
+  formatHms,
+  HallSettings,
+  MAX_ATMOSPHERES_PER_STAFF,
+  RoomGroupSession,
+  SeatSpot,
+  UserRole,
+  ZONE_META,
+  ZoneType,
+} from './world/types';
+
+const ROOM_ORDER: ZoneType[] = [
+  'EXAM_HALL',
+  'STUDY_CENTER',
+  'DOUBT_CENTER',
+  'CO_STUDY',
+  'MEETING_ROOM',
+  'LOUNGE',
+  'LECTURER_ROOM',
+];
+
+const INITIAL_HALLS: HallSettings[] = [
+  {
+    id: 'hall-banking',
+    name: 'Banking',
+    subjectTag: 'Banking',
+    createdBy: 'Faculty Staff',
+    assignedStudents: 30,
+    maxCapacity: 30,
+    examMode: false,
+    announcement: '',
+    allowStudentGroups: true,
+    voiceEnabled: true,
+  },
+  {
+    id: 'hall-ssc',
+    name: 'SSC',
+    subjectTag: 'SSC',
+    createdBy: 'Faculty Staff',
+    assignedStudents: 20,
+    maxCapacity: 20,
+    examMode: false,
+    announcement: '',
+    allowStudentGroups: true,
+    voiceEnabled: true,
+  },
+];
+
+const INITIAL_ROOM_GROUPS: RoomGroupSession[] = [
+  {
+    id: 'mtg-1',
+    kind: 'MEETING',
+    title: 'Algorithms Sprint Sync',
+    inviteCode: 'MTG-402',
+    hostName: 'Maya',
+    isMyGroup: false,
+    areaId: 'meeting-main',
+    maxMembers: 6,
+    approvedMembers: ['Maya', 'Leo'],
+    pendingRequests: [],
+    myStatus: 'NONE',
+  },
+  {
+    id: 'mtg-2',
+    kind: 'MEETING',
+    title: 'Placement Committee',
+    inviteCode: 'MTG-715',
+    hostName: 'Priya',
+    isMyGroup: false,
+    areaId: 'meeting-main',
+    maxMembers: 8,
+    approvedMembers: ['Priya', 'Vikram', 'Neha'],
+    pendingRequests: [],
+    myStatus: 'NONE',
+  },
+  {
+    id: 'cs-1',
+    kind: 'CO_STUDY',
+    title: 'Physics Problem Set',
+    hostName: 'Study Learner',
+    isMyGroup: true,
+    areaId: 'costudy-table-1',
+    maxMembers: 4,
+    approvedMembers: ['Study Learner', 'Riya', 'Karthik'],
+    pendingRequests: [
+      { userId: 'req-arjun', name: 'Arjun (extra learner)', state: 'PENDING' },
+    ],
+    myStatus: 'HOST',
+  },
+];
+
+export default function App() {
+  const joystickRef = useRef({ x: 0, y: 0 });
+  const [zone, setZone] = useState<ZoneType>('LOBBY');
+  const [nearSeat, setNearSeat] = useState<SeatSpot | null>(null);
+  const [seatedSpot, setSeatedSpot] = useState<SeatSpot | null>(null);
+  const [overflowSeats, setOverflowSeats] = useState<OverflowSeatDef[]>([]);
+  const [idleInRoomSeconds, setIdleInRoomSeconds] = useState(0);
+  const [seatNotice, setSeatNotice] = useState<string | null>(null);
+  const [walkGoal, setWalkGoal] = useState<WalkGoalTarget | null>(null);
+
+  const [isSessionActive, setIsSessionActive] = useState(false);
+  const [focusSeconds, setFocusSeconds] = useState(0);
+  const [breakSeconds, setBreakSeconds] = useState(0);
+  const [zoneSeconds, setZoneSeconds] = useState<Record<ZoneType, number>>({
+    LOBBY: 0,
+    EXAM_HALL: 0,
+    STUDY_CENTER: 0,
+    DOUBT_CENTER: 0,
+    CO_STUDY: 0,
+    MEETING_ROOM: 0,
+    LOUNGE: 0,
+    LECTURER_ROOM: 0,
+  });
+
+  const [showJoystick, setShowJoystick] = useState(true);
+  const [showHudDetails, setShowHudDetails] = useState(false);
+  const [role, setRole] = useState<UserRole>('STAFF');
+  const [halls, setHalls] = useState<HallSettings[]>(INITIAL_HALLS);
+  const [activeHallId, setActiveHallId] = useState<string>(INITIAL_HALLS[0].id);
+  const activeHall = halls.find((h) => h.id === activeHallId) ?? halls[0];
+  const [crowdPeers, setCrowdPeers] = useState(MAX_LOBBY_CAPACITY - 1); // Default 50/50 learners live!
+  const [liveFps, setLiveFps] = useState<number | null>(null);
+  const [avatarConfig, setAvatarConfig] = useState<AvatarConfig>(() => {
+    try {
+      const saved = window.localStorage.getItem('studyhub_avatar_v3');
+      if (saved) {
+        return { ...DEFAULT_AVATAR, ...JSON.parse(saved) };
+      }
+    } catch {
+      // Ignore invalid saved avatar payload
+    }
+    return DEFAULT_AVATAR;
+  });
+  const [modal, setModal] = useState<
+    'doubt' | 'meeting-board' | 'meeting-access' | 'costudy-access' | 'stats' | 'avatar' | 'lecturer' | null
+  >(null);
+  const [navMenu, setNavMenu] = useState<'rooms' | 'tools' | 'joystick' | null>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('studyhub_avatar_v3', JSON.stringify(avatarConfig));
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
+  }, [avatarConfig]);
+  const [helperPoints, setHelperPoints] = useState(0);
+  const [backendUp, setBackendUp] = useState<boolean | null>(null);
+  const [stompStatus, setStompStatus] = useState<'connecting' | 'live' | 'offline'>('offline');
+  const [authSession, setAuthSession] = useState<AuthSession | null>(null);
+  const [livePeers, setLivePeers] = useState<LivePeerState[]>([]);
+  const stompClientRef = useRef<Client | null>(null);
+  const livePeersMapRef = useRef<Map<string, LivePeerState>>(new Map());
+  const avatarConfigRef = useRef<AvatarConfig>(avatarConfig);
+  const [tickets, setTickets] = useState<DoubtTicket[]>([]);
+  const [roomGroups, setRoomGroups] = useState<RoomGroupSession[]>(INITIAL_ROOM_GROUPS);
+  const [activeMeetingId, setActiveMeetingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    avatarConfigRef.current = avatarConfig;
+    if (authSession?.accessToken) {
+      const t = window.setTimeout(() => {
+        saveAvatarApi(authSession.accessToken, avatarConfig).catch(() => {});
+      }, 400);
+      return () => window.clearTimeout(t);
+    }
+  }, [avatarConfig, authSession?.accessToken]);
+
+  // Connect real Neon PostgreSQL guest session + STOMP WebSocket broker
+  useEffect(() => {
+    let cancelled = false;
+    let client: Client | null = null;
+
+    loginGuestSession(avatarConfigRef.current.displayName || 'Study Learner', role)
+      .then(async (session) => {
+        if (cancelled) return;
+        setAuthSession(session);
+        setBackendUp(true);
+
+        // Hydrate real study halls from Neon PostgreSQL if present
+        try {
+          const remoteHalls = await fetchActiveHalls(session.accessToken);
+          if (!cancelled && remoteHalls.length > 0) {
+            setHalls(remoteHalls.slice(0, MAX_ATMOSPHERES_PER_STAFF));
+            setActiveHallId(remoteHalls[0].id);
+          }
+        } catch {
+          // Keep initial local classrooms if DB has none yet
+        }
+
+        client = connectStudyHubStomp(session.accessToken, session.user.id, {
+          onStatus: (status) => {
+            if (!cancelled) setStompStatus(status);
+          },
+          onPeerMove: (peer) => {
+            if (cancelled) return;
+            livePeersMapRef.current.set(peer.userId, peer);
+            setLivePeers(Array.from(livePeersMapRef.current.values()));
+          },
+          onHallEvent: (dto) => {
+            if (cancelled) return;
+            setHalls((prev) => {
+              if (dto.status === 'ARCHIVED') {
+                return prev.filter((h) => h.id !== dto.id);
+              }
+              const mapped = dtoToHallSettings(dto);
+              const idx = prev.findIndex((h) => h.id === mapped.id);
+              if (idx >= 0) {
+                const copy = [...prev];
+                copy[idx] = mapped;
+                return copy;
+              }
+              return [...prev, mapped].slice(-MAX_ATMOSPHERES_PER_STAFF);
+            });
+          },
+        });
+        stompClientRef.current = client;
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setBackendUp(false);
+          setStompStatus('offline');
+        }
+      });
+
+    // Periodically prune peers that stopped sending heartbeats (> 9s)
+    const pruneId = window.setInterval(() => {
+      const now = Date.now();
+      let changed = false;
+      for (const [id, p] of livePeersMapRef.current.entries()) {
+        if (now - p.lastSeenMs > 9000) {
+          livePeersMapRef.current.delete(id);
+          changed = true;
+        }
+      }
+      if (changed) setLivePeers(Array.from(livePeersMapRef.current.values()));
+    }, 3000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(pruneId);
+      stompClientRef.current = null;
+      client?.deactivate();
+    };
+  }, [role]);
+
+  const handlePlayerMove = useCallback(
+    (move: {
+      x: number;
+      z: number;
+      yaw: number;
+      zone: ZoneType;
+      seatId: string | null;
+      state: 'IDLE' | 'WALK' | 'SIT';
+    }) => {
+      publishAvatarMove(stompClientRef.current, {
+        displayName: avatarConfigRef.current.displayName || 'Study Learner',
+        x: move.x,
+        y: move.z,
+        yaw: move.yaw,
+        zone: move.zone,
+        seatId: move.seatId,
+        state: move.state,
+        avatarConfig: avatarConfigRef.current,
+      });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!isSessionActive) return;
+    const id = window.setInterval(() => {
+      if (ZONE_META[zone].isFocus) {
+        setFocusSeconds((s) => s + 1);
+      } else if (ZONE_META[zone].isBreak) {
+        setBreakSeconds((s) => s + 1);
+      }
+      setZoneSeconds((prev) => ({ ...prev, [zone]: (prev[zone] ?? 0) + 1 }));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isSessionActive, zone]);
+
+  // Unified single source of truth for exclusive seat occupancy across crowd bots,
+  // live STOMP peers, and Co-Study group members.
+  const occupiedSeatIds = useMemo(() => {
+    const set = getCrowdSeatedSeatIds(crowdPeers);
+    for (const p of livePeers) {
+      if (p.state === 'SIT' && p.seatId) set.add(p.seatId);
+    }
+    for (const g of roomGroups) {
+      if (g.kind !== 'CO_STUDY') continue;
+      const chairs = computeCoStudyChairs(g.areaId, g.maxMembers);
+      chairs.forEach((ch, idx) => {
+        if (idx < g.approvedMembers.length) set.add(ch.id);
+      });
+    }
+    return set;
+  }, [crowdPeers, livePeers, roomGroups]);
+
+  const showToast = useCallback((msg: string) => {
+    setSeatNotice(msg);
+    window.setTimeout(() => {
+      setSeatNotice((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  }, []);
+
+  const sitAt = useCallback((seat: SeatSpot) => {
+    // Exclusive seating guard: never allow two learners to share one occupied seat!
+    if (occupiedSeatIds.has(seat.seatId) && seatedSpot?.seatId !== seat.seatId) {
+      showToast(`Seat ${seat.seatId} is already occupied — finding another open seat.`);
+      return;
+    }
+    setIdleInRoomSeconds(0);
+    setSeatedSpot(seat);
+    setZone(seat.zone);
+    setIsSessionActive(true);
+    if (seat.zone === 'DOUBT_CENTER') setModal('doubt');
+    if (seat.zone === 'MEETING_ROOM') {
+      // If already admitted to a private meeting, open the collaboration stage directly!
+      setModal(activeMeetingId ? 'meeting-board' : 'meeting-access');
+    }
+    if (seat.zone === 'CO_STUDY') setModal('costudy-access');
+    if (seat.zone === 'LECTURER_ROOM') setModal('lecturer');
+  }, [activeMeetingId, occupiedSeatIds, seatedSpot?.seatId, showToast]);
+
+  // Finds the first open seat in a zone — or dynamically spawns an N+1th overflow seat if full!
+  const findOrCreateSeatInZone = useCallback((z: ZoneType): SeatSpot => {
+    const coStudyCandidates: SeatSpot[] = [];
+    if (z === 'CO_STUDY') {
+      for (const areaId of Object.keys(CO_STUDY_AREAS)) {
+        const group = roomGroups.find((g) => g.kind === 'CO_STUDY' && g.areaId === areaId);
+        const totalChairs = group ? group.maxMembers : CO_STUDY_AREAS[areaId].kind === 'table' ? 2 : 2;
+        for (const ch of computeCoStudyChairs(areaId, totalChairs)) {
+          coStudyCandidates.push({ seatId: ch.id, zone: 'CO_STUDY', position: ch.position, yaw: ch.yaw });
+        }
+      }
+    }
+    const baseSeats = z === 'CO_STUDY' ? coStudyCandidates : SEATS.filter((s) => s.zone === z);
+    const existingOverflow = overflowSeats.filter((o) => o.seat.zone === z).map((o) => o.seat);
+    const candidates = [...baseSeats, ...existingOverflow];
+    const free = candidates.find((s) => !occupiedSeatIds.has(s.seatId) || seatedSpot?.seatId === s.seatId);
+    if (free) return free;
+
+    // Room is completely filled -> dynamically create the N+1th seat right inside the room!
+    const created = createOverflowSeatForZone(z, existingOverflow.length, candidates.length + 1);
+    setOverflowSeats((prev) => [...prev, created]);
+    showToast(`${ZONE_META[z].shortLabel} was full — added seat ${created.seat.seatId}!`);
+    return created.seat;
+  }, [roomGroups, overflowSeats, occupiedSeatIds, seatedSpot?.seatId, showToast]);
+
+  // Reset idle auto-seat timer whenever player manually moves or changes room
+  const handleActivity = useCallback(() => {
+    setIdleInRoomSeconds(0);
+  }, []);
+
+  useEffect(() => {
+    setIdleInRoomSeconds(0);
+  }, [zone, seatedSpot]);
+
+  // Auto-sit after standing idle for 30 seconds inside a study/break room entered manually!
+  useEffect(() => {
+    const autoSitEligible =
+      !seatedSpot &&
+      zone !== 'LOBBY' &&
+      zone !== 'LECTURER_ROOM' &&
+      (zone !== 'MEETING_ROOM' || activeMeetingId !== null);
+    if (!autoSitEligible) return;
+
+    const timerId = window.setInterval(() => {
+      setIdleInRoomSeconds((prev) => {
+        if (prev + 1 >= 30) {
+          const targetSeat = findOrCreateSeatInZone(zone);
+          setWalkGoal({
+            x: targetSeat.position[0],
+            z: targetSeat.position[2],
+            token: Date.now(),
+            autoSitSeat: targetSeat,
+          });
+          showToast(`Auto-seating in ${targetSeat.seatId} after 30s idle.`);
+          return 0;
+        }
+        return prev + 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timerId);
+  }, [seatedSpot, zone, activeMeetingId, findOrCreateSeatInZone, showToast]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (
+        e.code === 'KeyE' &&
+        nearSeat &&
+        !seatedSpot &&
+        document.activeElement?.tagName !== 'INPUT' &&
+        document.activeElement?.tagName !== 'TEXTAREA'
+      ) {
+        if (occupiedSeatIds.has(nearSeat.seatId)) {
+          showToast(`Chair ${nearSeat.seatId} is occupied — choose an open seat.`);
+          return;
+        }
+        sitAt(nearSeat);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [nearSeat, seatedSpot, sitAt, occupiedSeatIds, showToast]);
+
+  const walkToZone = (z: ZoneType) => {
+    setSeatedSpot(null);
+    setIdleInRoomSeconds(0);
+    if (z === 'MEETING_ROOM') {
+      if (!activeMeetingId) {
+        // Outsiders stop right outside the private Meeting Room doorway before prompting Create / Join by Code!
+        setWalkGoal({ x: -2.6, z: 11.2, token: Date.now() });
+        setModal('meeting-access');
+      } else {
+        const seat = findOrCreateSeatInZone('MEETING_ROOM');
+        setWalkGoal({ x: seat.position[0], z: seat.position[2], token: Date.now(), autoSitSeat: seat });
+      }
+      return;
+    }
+    if (z === 'LOBBY') {
+      const [x, zp] = ZONE_META.LOBBY.spawn;
+      setWalkGoal({ x, z: zp, token: Date.now() });
+      return;
+    }
+    // Selecting ANY room walks straight through the doorway and directly into an open seat (or spawns N+1th seat if full!)
+    const targetSeat = findOrCreateSeatInZone(z);
+    setWalkGoal({
+      x: targetSeat.position[0],
+      z: targetSeat.position[2],
+      token: Date.now(),
+      autoSitSeat: targetSeat,
+    });
+  };
+
+  const handleCreateGroup = (
+    kind: 'MEETING' | 'CO_STUDY',
+    title: string,
+    maxMembers: number,
+    areaId: string,
+  ) => {
+    if (role !== 'STAFF' && !activeHall.allowStudentGroups) {
+      window.alert('A Lecturer / Staff member has temporarily paused new student-created groups.');
+      return;
+    }
+    const myName = avatarConfig.displayName || 'Study Learner';
+    const code = kind === 'MEETING' ? `MTG-${Math.floor(100 + Math.random() * 899)}` : undefined;
+    const created: RoomGroupSession = {
+      id: `${kind.toLowerCase()}-${Date.now()}`,
+      kind,
+      title,
+      inviteCode: code,
+      sharedWith: [],
+      hostName: myName,
+      isMyGroup: true,
+      areaId,
+      maxMembers,
+      approvedMembers: [myName],
+      pendingRequests: [],
+      myStatus: 'HOST',
+      official: role === 'STAFF',
+    };
+    setRoomGroups((prev) => [created, ...prev]);
+    if (kind === 'MEETING') {
+      setActiveMeetingId(created.id);
+      const [x, zp] = ZONE_META.MEETING_ROOM.spawn;
+      setWalkGoal({ x, z: zp, token: Date.now() });
+    }
+  };
+
+  const handleCreateHall = (
+    name: string,
+    subjectTag: string,
+    assignedStudents: number,
+    maxCapacity: number,
+  ) => {
+    if (role !== 'STAFF' || halls.length >= MAX_ATMOSPHERES_PER_STAFF) return;
+    const cap = Math.max(5, Math.min(500, maxCapacity));
+    const assigned = Math.max(0, Math.min(cap, assignedStudents));
+    if (authSession?.accessToken) {
+      createHallApi(authSession.accessToken, {
+        name,
+        subjectTag,
+        assignedStudents: assigned,
+        maxCapacity: cap,
+      })
+        .then((created) => {
+          setHalls((prev) => (prev.some((h) => h.id === created.id) ? prev : [...prev, created]));
+          setActiveHallId(created.id);
+        })
+        .catch(() => {});
+      return;
+    }
+    const created: HallSettings = {
+      id: `hall-${Date.now()}`,
+      name,
+      subjectTag,
+      createdBy: avatarConfig.displayName || 'Faculty Staff',
+      assignedStudents: assigned,
+      maxCapacity: cap,
+      examMode: false,
+      announcement: '',
+      allowStudentGroups: true,
+      voiceEnabled: true,
+    };
+    setHalls((prev) => [...prev, created]);
+    setActiveHallId(created.id);
+  };
+
+  const handleArchiveHall = (id: string) => {
+    if (role !== 'STAFF' || halls.length <= 1) return;
+    if (authSession?.accessToken && /^[0-9a-f-]{36}$/i.test(id)) {
+      archiveHallApi(authSession.accessToken, id).catch(() => {});
+    }
+    setHalls((prev) => {
+      const next = prev.filter((h) => h.id !== id);
+      if (activeHallId === id && next.length > 0) setActiveHallId(next[0].id);
+      return next;
+    });
+  };
+
+  const handleApplyHallPreset = (preset: '70_MIXED' | '480_SAME') => {
+    if (role !== 'STAFF') return;
+    const author = avatarConfig.displayName || 'Faculty Staff';
+    const next: HallSettings[] =
+      preset === '70_MIXED'
+        ? [
+            { id: `hall-b-${Date.now()}`, name: 'Banking', subjectTag: 'Banking', createdBy: author, assignedStudents: 30, maxCapacity: 30, examMode: false, announcement: '', allowStudentGroups: true, voiceEnabled: true },
+            { id: `hall-s-${Date.now() + 1}`, name: 'SSC', subjectTag: 'SSC', createdBy: author, assignedStudents: 20, maxCapacity: 20, examMode: false, announcement: '', allowStudentGroups: true, voiceEnabled: true },
+            { id: `hall-r-${Date.now() + 2}`, name: 'Railways', subjectTag: 'Railways', createdBy: author, assignedStudents: 20, maxCapacity: 20, examMode: false, announcement: '', allowStudentGroups: true, voiceEnabled: true },
+          ]
+        : [
+            { id: `hall-b1-${Date.now()}`, name: 'Banking', subjectTag: 'Banking', createdBy: author, assignedStudents: 160, maxCapacity: 160, examMode: false, announcement: '', allowStudentGroups: true, voiceEnabled: true },
+            { id: `hall-b2-${Date.now() + 1}`, name: 'Banking', subjectTag: 'Banking', createdBy: author, assignedStudents: 160, maxCapacity: 160, examMode: false, announcement: '', allowStudentGroups: true, voiceEnabled: true },
+            { id: `hall-b3-${Date.now() + 2}`, name: 'Banking', subjectTag: 'Banking', createdBy: author, assignedStudents: 160, maxCapacity: 160, examMode: false, announcement: '', allowStudentGroups: true, voiceEnabled: true },
+          ];
+    setHalls(next);
+    setActiveHallId(next[0].id);
+  };
+
+  const handleUpdateHall = (id: string, patch: Partial<HallSettings>) => {
+    setHalls((prev) => prev.map((h) => (h.id === id ? { ...h, ...patch } : h)));
+    if (authSession?.accessToken && /^[0-9a-f-]{36}$/i.test(id)) {
+      updateHallApi(authSession.accessToken, id, patch).catch(() => {});
+    }
+  };
+
+  const handleCreateOfficialRoom = (
+    kind: 'MEETING' | 'CO_STUDY',
+    title: string,
+    maxMembers: number,
+  ) => {
+    const myName = avatarConfig.displayName || 'Lecturer';
+    const created: RoomGroupSession = {
+      id: `staff-${Date.now()}`,
+      kind,
+      title,
+      hostName: `${myName} (Staff)`,
+      isMyGroup: true,
+      areaId: kind === 'MEETING' ? 'meeting-main' : 'costudy-booth-1',
+      maxMembers,
+      approvedMembers: [`${myName} (Staff)`],
+      pendingRequests: [],
+      myStatus: 'HOST',
+      official: true,
+    };
+    setRoomGroups((prev) => [created, ...prev]);
+  };
+
+  const handleShareInviteCode = (groupId: string, recipientName: string) => {
+    setRoomGroups((prev) =>
+      prev.map((g) => {
+        if (g.id !== groupId) return g;
+        const existing = g.sharedWith ?? [];
+        if (existing.some((n) => n.toLowerCase() === recipientName.toLowerCase())) {
+          return g;
+        }
+        return { ...g, sharedWith: [...existing, recipientName] };
+      }),
+    );
+  };
+
+  const handleRequestJoinByCode = (codeOrTitle: string): boolean => {
+    const q = codeOrTitle.trim().toLowerCase();
+    const target = roomGroups.find(
+      (g) =>
+        g.kind === 'MEETING' &&
+        ((g.inviteCode && g.inviteCode.toLowerCase() === q) ||
+          g.title.trim().toLowerCase() === q),
+    );
+    if (!target) return false;
+    handleRequestJoin(target.id);
+    return true;
+  };
+
+  const handleRequestJoin = (groupId: string) => {
+    setRoomGroups((prev) =>
+      prev.map((g) => {
+        if (g.id !== groupId || g.myStatus === 'PENDING' || g.myStatus === 'APPROVED') {
+          return g;
+        }
+        return {
+          ...g,
+          myStatus: 'PENDING',
+          pendingRequests: [
+            ...g.pendingRequests.filter((r) => r.userId !== 'me'),
+            { userId: 'me', name: `${avatarConfig.displayName || 'Study Learner'} (you)`, state: 'PENDING' },
+          ],
+        };
+      }),
+    );
+  };
+
+  const handleDecideRequest = (
+    groupId: string,
+    userId: string,
+    approve: boolean,
+    extendIfFull: boolean,
+  ) => {
+    setRoomGroups((prev) =>
+      prev.map((g) => {
+        if (g.id !== groupId) return g;
+        const req = g.pendingRequests.find((r) => r.userId === userId);
+        const remaining = g.pendingRequests.filter((r) => r.userId !== userId);
+        if (!approve || !req) {
+          return {
+            ...g,
+            pendingRequests: remaining,
+            myStatus: userId === 'me' ? 'REJECTED' : g.myStatus,
+          };
+        }
+        const nextMax =
+          extendIfFull && g.approvedMembers.length >= g.maxMembers
+            ? g.approvedMembers.length + 1
+            : g.maxMembers;
+        return {
+          ...g,
+          maxMembers: nextMax,
+          approvedMembers: [...g.approvedMembers, req.name],
+          pendingRequests: remaining,
+          myStatus: userId === 'me' ? 'APPROVED' : g.myStatus,
+        };
+      }),
+    );
+  };
+
+  const handleExtendCapacity = (groupId: string, newMax: number) => {
+    setRoomGroups((prev) =>
+      prev.map((g) =>
+        g.id === groupId
+          ? { ...g, maxMembers: Math.max(g.approvedMembers.length, Math.min(30, newMax)) }
+          : g,
+      ),
+    );
+  };
+
+  const waitingBoothIds = new Set(
+    tickets.filter((t) => t.status === 'WAITING').map((t) => t.boothId),
+  );
+  const meta = ZONE_META[zone];
+  const pendingCoStudyCount = roomGroups
+    .filter((g) => g.kind === 'CO_STUDY' && g.myStatus === 'HOST')
+    .reduce((sum, g) => sum + g.pendingRequests.filter((r) => r.state === 'PENDING').length, 0);
+
+  return (
+    <div style={{ position: 'relative', width: '100vw', height: '100vh' }}>
+      <StudyHubScene
+        avatarConfig={avatarConfig}
+        joystickRef={joystickRef}
+        walkGoal={walkGoal}
+        seatedSpot={seatedSpot}
+        waitingBoothIds={waitingBoothIds}
+        roomGroups={roomGroups}
+        activeMeetingId={activeMeetingId}
+        overflowSeats={overflowSeats}
+        occupiedSeatIds={occupiedSeatIds}
+        livePeers={livePeers}
+        onPlayerMove={handlePlayerMove}
+        onAutoSitArrive={sitAt}
+        onActivity={handleActivity}
+        onApproachMeetingDoor={() => setModal('meeting-access')}
+        onZoneChange={setZone}
+        onNearSeatChange={setNearSeat}
+        onStandUp={() => setSeatedSpot(null)}
+        peerCount={crowdPeers}
+        onFps={setLiveFps}
+      />
+
+      {/* Top Diegetic HUD Pills */}
+      <div
+        style={{
+          position: 'fixed',
+          top: 14,
+          left: 16,
+          right: 16,
+          zIndex: 20,
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'flex-start',
+          gap: 12,
+          pointerEvents: 'none',
+        }}
+      >
+        <div
+          className="hud-pill"
+          style={{
+            padding: showHudDetails ? '8px 12px' : '6px 11px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: showHudDetails ? 6 : 0,
+            pointerEvents: 'auto',
+            maxWidth: 'min(360px, 68vw)',
+          }}
+        >
+          <button
+            onClick={() => setShowHudDetails((v) => !v)}
+            title={showHudDetails ? 'Minimize room details' : 'Expand room details & classrooms'}
+            style={{
+              border: 'none',
+              background: 'transparent',
+              padding: 0,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              color: 'var(--ink)',
+              textAlign: 'left',
+            }}
+          >
+            <span
+              style={{
+                width: 9,
+                height: 9,
+                borderRadius: '50%',
+                background: meta.color,
+                flexShrink: 0,
+              }}
+            />
+            <span style={{ fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap' }}>
+              {meta.shortLabel}
+            </span>
+            <span
+              style={{
+                fontSize: 10.5,
+                fontWeight: 700,
+                padding: '1px 6px',
+                borderRadius: 6,
+                background: 'rgba(122,79,125,0.14)',
+                color: '#7a4f7d',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {activeHall.name}
+            </span>
+            {activeHall.examMode && (
+              <span
+                style={{
+                  fontSize: 9.5,
+                  fontWeight: 800,
+                  color: '#c44e48',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                SILENT
+              </span>
+            )}
+            {showHudDetails ? (
+              <ChevronUp size={14} style={{ color: 'var(--ink-muted)', marginLeft: 2 }} />
+            ) : (
+              <ChevronDown size={14} style={{ color: 'var(--ink-muted)', marginLeft: 2 }} />
+            )}
+          </button>
+
+          {showHudDetails && (
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 6 }}>
+              <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 5 }}>
+                {meta.label} ·{' '}
+                {seatedSpot
+                  ? `Seated: ${seatedSpot.seatId}`
+                  : meta.voiceAllowed
+                    ? 'Voice-eligible'
+                    : 'Quiet focus'}
+                {` · ${crowdPeers + 1}/50 in hall`}
+                {` · ${activeHall.assignedStudents}/${activeHall.maxCapacity} assigned`}
+                {liveFps !== null ? ` · ${liveFps} FPS` : ''}
+                {stompStatus === 'live'
+                  ? ` · STOMP live (${livePeers.length} remote)`
+                  : backendUp === true
+                    ? ' · API online'
+                    : ''}
+              </div>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                {(() => {
+                  const counts: Record<string, number> = {};
+                  const totals: Record<string, number> = {};
+                  halls.forEach((x) => {
+                    const k = x.name.trim().toLowerCase();
+                    totals[k] = (totals[k] ?? 0) + 1;
+                  });
+                  return halls.map((h) => {
+                    const k = h.name.trim().toLowerCase();
+                    const selected = h.id === activeHall.id;
+                    counts[k] = (counts[k] ?? 0) + 1;
+                    const label = (totals[k] ?? 0) > 1 ? `${h.name} #${counts[k]}` : h.name;
+                    return (
+                      <button
+                        key={h.id}
+                        onClick={() => setActiveHallId(h.id)}
+                        style={{
+                          border: `1px solid ${selected ? '#7a4f7d' : 'var(--border)'}`,
+                          background: selected ? '#7a4f7d' : '#fff',
+                          color: selected ? '#fff' : 'var(--ink)',
+                          borderRadius: 6,
+                          padding: '2px 7px',
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                        }}
+                      >
+                        {label} ({h.assignedStudents})
+                      </button>
+                    );
+                  });
+                })()}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div
+          className="hud-pill"
+          style={{
+            padding: '5px 10px',
+            display: 'flex',
+            alignItems: 'center',
+            pointerEvents: 'auto',
+          }}
+        >
+          <span
+            className="mono-timer"
+            style={{
+              fontSize: 11.5,
+              fontWeight: 600,
+              color: zone === 'LOUNGE' ? 'var(--terracotta)' : 'var(--ink)',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {formatHms(zone === 'LOUNGE' ? breakSeconds : focusSeconds)}
+          </span>
+        </div>
+      </div>
+
+      {/* Live Staff / Lecturer Announcement Banner */}
+      {(activeHall.announcement || activeHall.examMode) && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 90,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 20,
+            background: activeHall.examMode ? 'rgba(196,78,72,0.92)' : 'rgba(122,79,125,0.92)',
+            color: '#fff',
+            borderRadius: 10,
+            padding: '5px 14px',
+            fontSize: 12,
+            fontWeight: 700,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 7,
+            maxWidth: '90vw',
+          }}
+        >
+          <GraduationCap size={14} />
+          <span>
+            {activeHall.name}
+            {activeHall.examMode ? ' · Strict Exam Silence Active' : ''}
+            {activeHall.announcement ? ` · ${activeHall.announcement}` : ''}
+          </span>
+        </div>
+      )}
+
+      {/* Bottom-left analog movement joystick */}
+      {showJoystick && (
+        <div style={{ position: 'fixed', left: 18, bottom: 72, zIndex: 20 }}>
+          <VirtualJoystick
+            onChange={(dx, dy) => {
+              joystickRef.current = { x: dx, y: dy };
+            }}
+          />
+        </div>
+      )}
+
+      {/* Subtle hint hidden when sitting prompt or bottom popover is open so they never overlap */}
+      {!nearSeat && !seatedSpot && !navMenu && (
+        <div
+          style={{
+            position: 'fixed',
+            right: 18,
+            bottom: 72,
+            zIndex: 20,
+            fontSize: 11,
+            fontWeight: 600,
+            color: 'var(--ink-muted)',
+            background: 'rgba(255, 252, 247, 0.85)',
+            border: '1px solid var(--border)',
+            borderRadius: 10,
+            padding: '4px 9px',
+            pointerEvents: 'none',
+          }}
+        >
+          WASD / Joystick · Click floor · Drag to orbit · Scroll to zoom
+        </div>
+      )}
+
+      {/* Seat notice toast & subtle 30s auto-seat countdown */}
+      {(seatNotice || (!seatedSpot && idleInRoomSeconds >= 3 && zone !== 'LOBBY' && zone !== 'LECTURER_ROOM' && (zone !== 'MEETING_ROOM' || activeMeetingId !== null))) && (
+        <div
+          style={{
+            position: 'fixed',
+            top: activeHall.announcement || activeHall.examMode ? 128 : 74,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 25,
+            background: seatNotice ? 'rgba(59, 110, 140, 0.94)' : 'rgba(44, 48, 46, 0.86)',
+            color: '#fff',
+            borderRadius: 10,
+            padding: '5px 14px',
+            fontSize: 12,
+            fontWeight: 700,
+            whiteSpace: 'nowrap',
+            pointerEvents: 'none',
+          }}
+        >
+          {seatNotice ?? `Auto-seating in an open seat in ${Math.max(1, 30 - idleInRoomSeconds)}s`}
+        </div>
+      )}
+
+      {/* Bottom Seat Prompt + Responsive Room / Action Bar */}
+      <div
+        style={{
+          position: 'fixed',
+          left: 14,
+          right: 14,
+          bottom: 14,
+          zIndex: 20,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: 8,
+          pointerEvents: 'none',
+        }}
+      >
+        {nearSeat && seatedSpot?.seatId !== nearSeat.seatId && (
+          nearSeat.occupied ? (
+            <button
+              onClick={() => {
+                if (nearSeat.zone === 'CO_STUDY') setModal('costudy-access');
+              }}
+              style={{
+                pointerEvents: 'auto',
+                background: 'rgba(196, 78, 72, 0.92)',
+                color: '#fff',
+                border: 'none',
+                borderRadius: 12,
+                padding: '9px 18px',
+                fontWeight: 700,
+                fontSize: 13,
+              }}
+            >
+              Seat occupied ({nearSeat.seatId}) · {nearSeat.zone === 'CO_STUDY' ? 'Extend seats in Co-Study' : 'Choose an open seat'}
+            </button>
+          ) : (
+            <button
+              onClick={() => sitAt(nearSeat)}
+              style={{
+                pointerEvents: 'auto',
+                background: 'var(--sage)',
+                color: '#fff',
+                border: 'none',
+                borderRadius: 12,
+                padding: '9px 18px',
+                fontWeight: 700,
+                fontSize: 13,
+              }}
+            >
+              Seat available · Sit at {nearSeat.seatId} (E)
+            </button>
+          )
+        )}
+        {seatedSpot && (
+          <button
+            onClick={() => setSeatedSpot(null)}
+            style={{
+              pointerEvents: 'auto',
+              background: 'var(--card-elevated)',
+              color: 'var(--ink)',
+              border: '1.5px solid var(--border)',
+              borderRadius: 12,
+              padding: '8px 16px',
+              fontWeight: 700,
+              fontSize: 13,
+            }}
+          >
+            Stand up
+          </button>
+        )}
+
+        {/* Click-outside backdrop when any bottom nav popover is open */}
+        {navMenu && (
+          <div
+            onClick={() => setNavMenu(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              pointerEvents: 'auto',
+              zIndex: -1,
+            }}
+          />
+        )}
+
+        {/* Upward Popover Panel for the active nav group */}
+        {navMenu === 'rooms' && (
+          <div
+            className="hud-pill"
+            style={{
+              pointerEvents: 'auto',
+              padding: 8,
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(112px, 1fr))',
+              gap: 5,
+              width: 'min(420px, 94vw)',
+            }}
+          >
+            {ROOM_ORDER.map((z) => {
+              const active = zone === z;
+              return (
+                <button
+                  key={z}
+                  onClick={() => {
+                    walkToZone(z);
+                    setNavMenu(null);
+                  }}
+                  style={{
+                    border: `1px solid ${active ? ZONE_META[z].color : 'var(--border)'}`,
+                    borderRadius: 10,
+                    padding: '8px 10px',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    textAlign: 'left',
+                    color: active ? ZONE_META[z].color : 'var(--ink)',
+                    background: active ? `${ZONE_META[z].color}18` : 'var(--card-elevated)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <span
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: '50%',
+                      background: ZONE_META[z].color,
+                      flexShrink: 0,
+                    }}
+                  />
+                  <span>
+                    {ZONE_META[z].shortLabel}
+                    {z === 'CO_STUDY' && pendingCoStudyCount > 0 ? ` (${pendingCoStudyCount})` : ''}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {navMenu === 'tools' && (
+          <div
+            className="hud-pill"
+            style={{
+              pointerEvents: 'auto',
+              padding: 8,
+              display: 'flex',
+              gap: 6,
+              flexWrap: 'wrap',
+              justifyContent: 'center',
+            }}
+          >
+            <button
+              onClick={() => {
+                setModal('doubt');
+                setNavMenu(null);
+              }}
+              style={{
+                border: '1px solid rgba(217,130,69,0.35)',
+                borderRadius: 10,
+                padding: '9px 14px',
+                fontSize: 12.5,
+                fontWeight: 700,
+                color: 'var(--terracotta)',
+                background: 'rgba(217,130,69,0.12)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <HelpCircle size={15} /> Doubts{waitingBoothIds.size > 0 ? ` (${waitingBoothIds.size})` : ''}
+            </button>
+            <button
+              onClick={() => {
+                setModal('meeting-access');
+                setNavMenu(null);
+              }}
+              style={{
+                border: '1px solid rgba(59,110,140,0.35)',
+                borderRadius: 10,
+                padding: '9px 14px',
+                fontSize: 12.5,
+                fontWeight: 700,
+                color: 'var(--slate)',
+                background: 'rgba(59,110,140,0.12)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <Users size={15} /> Meeting
+            </button>
+            <button
+              onClick={() => {
+                setModal('stats');
+                setNavMenu(null);
+              }}
+              style={{
+                border: '1px solid rgba(93,138,102,0.35)',
+                borderRadius: 10,
+                padding: '9px 14px',
+                fontSize: 12.5,
+                fontWeight: 700,
+                color: 'var(--sage)',
+                background: 'rgba(93,138,102,0.12)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <BarChart3 size={15} /> Stats
+            </button>
+          </div>
+        )}
+
+        {navMenu === 'joystick' && (
+          <div
+            className="hud-pill"
+            style={{
+              pointerEvents: 'auto',
+              padding: 8,
+              display: 'flex',
+              gap: 6,
+              flexWrap: 'wrap',
+              justifyContent: 'center',
+            }}
+          >
+            <button
+              onClick={() => {
+                if (showJoystick) joystickRef.current = { x: 0, y: 0 };
+                setShowJoystick((v) => !v);
+              }}
+              style={{
+                border: '1px solid var(--border)',
+                borderRadius: 10,
+                padding: '9px 14px',
+                fontSize: 12.5,
+                fontWeight: 700,
+                background: showJoystick ? 'var(--slate)' : 'var(--card-elevated)',
+                color: showJoystick ? '#fff' : 'var(--ink)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <Gamepad2 size={15} /> {showJoystick ? 'Hide Joystick' : 'Show Joystick'}
+            </button>
+            <button
+              onClick={() =>
+                setCrowdPeers((c) => (c > 0 ? 0 : MAX_LOBBY_CAPACITY - 1))
+              }
+              style={{
+                border: '1px solid var(--border)',
+                borderRadius: 10,
+                padding: '9px 14px',
+                fontSize: 12.5,
+                fontWeight: 700,
+                background: crowdPeers > 0 ? 'var(--sage)' : 'var(--card-elevated)',
+                color: crowdPeers > 0 ? '#fff' : 'var(--ink)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <Users size={15} /> {crowdPeers > 0 ? `Crowd: ${crowdPeers + 1}/50` : 'Crowd: Solo'}
+            </button>
+          </div>
+        )}
+
+        {/* Single Clean Row: ONLY 4 Main Navigation Links */}
+        <div
+          className="hud-pill"
+          style={{
+            pointerEvents: 'auto',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '6px 8px',
+          }}
+        >
+          <button
+            onClick={() => setNavMenu((m) => (m === 'rooms' ? null : 'rooms'))}
+            style={{
+              border: 'none',
+              borderRadius: 10,
+              padding: '8px 14px',
+              fontSize: 12.5,
+              fontWeight: 700,
+              color: navMenu === 'rooms' ? '#fff' : 'var(--ink)',
+              background: navMenu === 'rooms' ? 'var(--slate)' : 'transparent',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <Compass size={15} /> Rooms
+            {pendingCoStudyCount > 0 ? ` (${pendingCoStudyCount})` : ''}
+            <ChevronUp size={13} style={{ opacity: 0.7 }} />
+          </button>
+
+          <button
+            onClick={() => setNavMenu((m) => (m === 'tools' ? null : 'tools'))}
+            style={{
+              border: 'none',
+              borderRadius: 10,
+              padding: '8px 14px',
+              fontSize: 12.5,
+              fontWeight: 700,
+              color: navMenu === 'tools' ? '#fff' : 'var(--terracotta)',
+              background: navMenu === 'tools' ? 'var(--terracotta)' : 'rgba(217,130,69,0.12)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <LayoutGrid size={15} /> Tools
+            {waitingBoothIds.size > 0 ? ` (${waitingBoothIds.size})` : ''}
+            <ChevronUp size={13} style={{ opacity: 0.7 }} />
+          </button>
+
+          <button
+            onClick={() => {
+              setNavMenu(null);
+              setModal('avatar');
+            }}
+            style={{
+              border: 'none',
+              borderRadius: 10,
+              padding: '8px 14px',
+              fontSize: 12.5,
+              fontWeight: 700,
+              color: 'var(--ink)',
+              background: 'rgba(44,48,46,0.08)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <User size={15} /> Avatar
+          </button>
+
+          <button
+            onClick={() => setNavMenu((m) => (m === 'joystick' ? null : 'joystick'))}
+            style={{
+              border: 'none',
+              borderRadius: 10,
+              padding: '8px 14px',
+              fontSize: 12.5,
+              fontWeight: 700,
+              color: navMenu === 'joystick' ? '#fff' : showJoystick ? 'var(--slate)' : 'var(--ink-muted)',
+              background: navMenu === 'joystick' ? 'var(--slate)' : 'rgba(59,110,140,0.10)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <Gamepad2 size={15} /> Joystick
+            <ChevronUp size={13} style={{ opacity: 0.7 }} />
+          </button>
+        </div>
+      </div>
+
+      {(modal === 'meeting-access' || modal === 'costudy-access') && (
+        <RoomAccessModal
+          kind={modal === 'meeting-access' ? 'MEETING' : 'CO_STUDY'}
+          currentUserName={avatarConfig.displayName || 'Study Learner'}
+          sessions={roomGroups}
+          activeMeetingId={activeMeetingId}
+          onCreate={handleCreateGroup}
+          onRequestJoin={handleRequestJoin}
+          onRequestJoinByCode={handleRequestJoinByCode}
+          onShareInviteCode={handleShareInviteCode}
+          onDecideRequest={handleDecideRequest}
+          onExtendCapacity={handleExtendCapacity}
+          onLeaveMeeting={() => {
+            setActiveMeetingId(null);
+            setWalkGoal({ x: -2.6, z: 11.2, token: Date.now() });
+          }}
+          onEnterApprovedRoom={(session) => {
+            if (modal === 'meeting-access') {
+              setActiveMeetingId(session.id);
+              const [x, zp] = ZONE_META.MEETING_ROOM.spawn;
+              setWalkGoal({ x, z: zp, token: Date.now() });
+              setModal('meeting-board');
+            } else {
+              setModal(null);
+            }
+          }}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {(modal === 'doubt' || modal === 'meeting-board') && (
+        <DoubtWhiteboardModal
+          mode={modal === 'meeting-board' ? 'meeting' : 'doubt'}
+          activeMeeting={
+            activeMeetingId
+              ? roomGroups.find((g) => g.id === activeMeetingId) ?? null
+              : null
+          }
+          tickets={tickets}
+          onCreateTicket={(boothId, subject, title, desc) => {
+            const ticket: DoubtTicket = {
+              id: `d-${Date.now()}`,
+              boothId,
+              subject,
+              title,
+              description: desc,
+              status: 'WAITING',
+              messages: [],
+            };
+            setTickets((prev) => [...prev, ticket]);
+            return ticket;
+          }}
+          onSendMessage={(ticketId, text) => {
+            setTickets((prev) =>
+              prev.map((t) =>
+                t.id === ticketId
+                  ? {
+                      ...t,
+                      messages: [
+                        ...t.messages,
+                        { id: `m-${Date.now()}`, sender: 'me', text },
+                      ],
+                    }
+                  : t,
+              ),
+            );
+          }}
+          onResolveTicket={(ticketId) => {
+            setTickets((prev) => prev.filter((t) => t.id !== ticketId));
+            setHelperPoints((p) => p + 10);
+          }}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === 'stats' && (
+        <AnalyticsModal
+          focusSeconds={focusSeconds}
+          breakSeconds={breakSeconds}
+          zoneSeconds={zoneSeconds}
+          helperPoints={helperPoints}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === 'avatar' && (
+        <AvatarCustomizerModal
+          config={avatarConfig}
+          onChange={setAvatarConfig}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === 'lecturer' && (
+        <LecturerControlModal
+          role={role}
+          onChangeRole={setRole}
+          halls={halls}
+          activeHallId={activeHall.id}
+          onSelectHall={setActiveHallId}
+          onCreateHall={handleCreateHall}
+          onArchiveHall={handleArchiveHall}
+          onApplyPreset={handleApplyHallPreset}
+          onUpdateHall={handleUpdateHall}
+          onCreateOfficialRoom={handleCreateOfficialRoom}
+          sessions={roomGroups}
+          onClose={() => setModal(null)}
+        />
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,13 @@
+# Standalone Co-Study Chair (dynamically spawned 1:1 with group size)
+seat = box(0.42, 0.42, 0.05, z0=0.44, at=(0, 0, 0))
+  | bevel(top_rim, 0.014, segs=2)
+  | mat("sage", color=(0.36, 0.54, 0.40), roughness=0.82)
+
+# Backrest on +Y in Sculta Z-up -> -Z in Three.js Y-up, so avatar facing +Z sits cleanly facing table center
+back = box(0.42, 0.05, 0.36, z0=0.48, at=(0, 0.20, 0))
+  | bevel(outer_rim, 0.014, segs=2)
+  | mat("sage", color=(0.36, 0.54, 0.40), roughness=0.82)
+
+stem = cyl(0.028, 0.44, segs=16, z0=0.0, at=(0, 0, 0))
+  | add(cyl(0.22, 0.028, segs=20, z0=0.0, at=(0, 0, 0)))
+  | mat("steel", color=(0.24, 0.27, 0.30), metallic=0.72, roughness=0.34)

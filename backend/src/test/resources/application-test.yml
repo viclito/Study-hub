@@ -1,0 +1,31 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:studyhub_test;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+  flyway:
+    enabled: false
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
+
+app:
+  presence:
+    mode: memory
+  focus:
+    heartbeat-timeout-seconds: 60
+  jwt:
+    secret: test_jwt_secret_key_for_studyhub_minimum_32_bytes_long
+    expiration-seconds: 3600
+  google:
+    client-id: test-google-client-id
+    client-secret: test-google-client-secret
+  livekit:
+    url: ws://localhost:7880
+    api-key: devkey
+    api-secret: devsecret_studyhub_livekit_key_32_chars_min

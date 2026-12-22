@@ -1,0 +1,45 @@
+# Quiet Study Center Privacy Cubicle with Glowing Sage Lamp + Open Book
+desk_top = box(1.3, 0.72, 0.045, z0=0.72)
+  | bevel(top_rim, 0.01, segs=2)
+  | mat("oak", color=(0.76, 0.56, 0.35), roughness=0.48)
+
+back_panel = box(1.34, 0.04, 1.38, z0=0, at=(0, -0.36, 0))
+  | bevel(top_rim, 0.01, segs=2)
+  | mat("walnut", color=(0.50, 0.35, 0.22), roughness=0.58)
+
+side_l = box(0.04, 0.72, 1.34, z0=0, at=(-0.65, -0.02, 0))
+  | bevel(top_rim, 0.01, segs=2)
+  | mat("walnut", color=(0.50, 0.35, 0.22), roughness=0.58)
+
+side_r = box(0.04, 0.72, 1.34, z0=0, at=(0.65, -0.02, 0))
+  | bevel(top_rim, 0.01, segs=2)
+  | mat("walnut", color=(0.50, 0.35, 0.22), roughness=0.58)
+
+lamp_base = cyl(0.075, 0.025, segs=24, z0=0.765, at=(0.44, -0.14, 0))
+  | mat("brass", color=(0.78, 0.62, 0.32), metallic=0.85, roughness=0.28)
+
+lamp_stem = cyl(0.012, 0.34, segs=16, z0=0.79, at=(0.44, -0.16, 0))
+  | mat("brass", color=(0.78, 0.62, 0.32), metallic=0.85, roughness=0.28)
+
+lamp_shade = cone(0.11, 0.05, 0.14, segs=24, z0=1.08, at=(0.44, -0.12, 0))
+  | mat("sage_shade", color=(0.32, 0.54, 0.38), roughness=0.45)
+
+lamp_bulb = sphere(0.04, segs=16, at=(0.44, -0.12, 1.07))
+  | mat("warm_bulb", color=(1.0, 0.9, 0.65), emissive=(1.0, 0.82, 0.45), roughness=0.2)
+
+open_book = box(0.42, 0.28, 0.022, z0=0.765, at=(-0.12, 0.0, 0))
+  | mat("paper", color=(0.98, 0.96, 0.92), roughness=0.92)
+
+chair_seat = box(0.44, 0.42, 0.05, z0=0.44, at=(0, 0.56, 0))
+  | bevel(top_rim, 0.014, segs=2)
+  | mat("chair_fabric", color=(0.24, 0.43, 0.55), roughness=0.82)
+
+chair_back = box(0.44, 0.045, 0.38, z0=0.48, at=(0, 0.76, 0))
+  | bevel(outer_rim, 0.014, segs=2)
+  | mat("chair_fabric", color=(0.24, 0.43, 0.55), roughness=0.82)
+
+chair_pedestal = cyl(0.028, 0.44, segs=16, z0=0.0, at=(0, 0.56, 0))
+  | mat("steel", color=(0.22, 0.24, 0.27), metallic=0.75, roughness=0.32)
+
+chair_base = cyl(0.24, 0.03, segs=24, z0=0.0, at=(0, 0.56, 0))
+  | mat("steel", color=(0.22, 0.24, 0.27), metallic=0.75, roughness=0.32)

@@ -1,0 +1,34 @@
+# Environment & Secrets
+.env
+*.env
+!.env.example
+infra/.env
+
+# Java / Maven
+backend/target/
+backend/.mvn/wrapper/maven-wrapper.jar
+*.log
+
+# Flutter / Dart
+client/.dart_tool/
+client/.packages
+client/build/
+client/.flutter-plugins
+client/.flutter-plugins-dependencies
+client/**/*.g.dart
+client/**/*.freezed.dart
+
+# 3D Web Client
+client-3d/node_modules/
+client-3d/dist/
+
+# Blender working backups / large source scenes
+assets_3d/blender/*.blend
+assets_3d/blender/*.blend1
+
+# IDEs & OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db

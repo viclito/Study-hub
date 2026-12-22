@@ -1,0 +1,20 @@
+# Lounge Timber Coffee Counter with Espresso Machine & Ceramic Mug
+body = box(2.2, 0.78, 0.92, z0=0)
+  | bevel(vertical, 0.02, segs=2)
+  | mat("walnut", color=(0.54, 0.37, 0.23), roughness=0.55)
+
+counter_top = box(2.32, 0.88, 0.06, z0=0.92)
+  | bevel(top_rim, 0.015, segs=2)
+  | mat("cream_stone", color=(0.94, 0.90, 0.84), roughness=0.28)
+
+espresso_body = box(0.46, 0.38, 0.42, z0=0.98, at=(-0.55, -0.05, 0))
+  | bevel(top_rim, 0.02, segs=2)
+  | mat("steel_brushed", color=(0.68, 0.71, 0.74), metallic=0.88, roughness=0.26)
+
+espresso_head = box(0.32, 0.12, 0.08, z0=1.22, at=(-0.55, 0.16, 0))
+  | mat("steel_dark", color=(0.20, 0.22, 0.25), metallic=0.75, roughness=0.35)
+
+cup = pipe(0.055, 0.042, 0.11, segs=24, z0=0.98, at=(0.45, 0.10, 0))
+  | mat("ceramic", color=(0.97, 0.95, 0.90), roughness=0.22)
+coffee = cyl(0.041, 0.08, segs=20, z0=0.99, at=(0.45, 0.10, 0))
+  | mat("espresso", color=(0.26, 0.15, 0.08), roughness=0.15)

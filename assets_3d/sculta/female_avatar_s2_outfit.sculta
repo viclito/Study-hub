@@ -1,0 +1,256 @@
+# Stage 2 (Refined): Full Outfit — ALWAYS rot() at origin BEFORE move(x,y,z)!
+# Exact turnaround palette; Z-up, front = -Y, ground = z=0.
+
+def rx_ring(rx, ry, cx=0, cy=0, n=32) = [(cx + rx * cos(2*pi*i/n), cy + ry * sin(2*pi*i/n)) for i in range(n)]
+def rrect_ring(hx, hy, p=0.5, cx=0, cy=0, n=28) = [(cx + hx * sqrt(abs(cos(2*pi*i/n))) * (cos(2*pi*i/n) / (abs(cos(2*pi*i/n)) + 0.0001)), cy + hy * sqrt(abs(sin(2*pi*i/n))) * (sin(2*pi*i/n) / (abs(sin(2*pi*i/n)) + 0.0001))) for i in range(n)]
+
+_skin = (0.941, 0.796, 0.706)
+_white = (0.961, 0.961, 0.961)
+_teal = (0.294, 0.557, 0.600)
+_charcoal = (0.231, 0.263, 0.278)
+_charcoal_dark = (0.175, 0.200, 0.214)
+_brass = (0.784, 0.635, 0.290)
+_pants = (0.275, 0.282, 0.290)
+_pants_dark = (0.204, 0.212, 0.220)
+_gum = (0.722, 0.545, 0.345)
+
+# ====== ANATOMY CORE ======
+skin_neck = loft([
+    (1.34, rx_ring(0.062, 0.058, 0, 0.004, 28)),
+    (1.40, rx_ring(0.049, 0.047, 0, 0.002, 28)),
+    (1.45, rx_ring(0.046, 0.046, 0, -0.002, 28)),
+    (1.49, rx_ring(0.052, 0.050, 0, -0.006, 28)),
+], t=0) | smooth(angle=65) | mat("skin_neck", color=_skin, roughness=0.58)
+
+skin_head = loft([
+    (1.452, rx_ring(0.024, 0.022, 0, -0.036, 32)),
+    (1.472, rx_ring(0.052, 0.058, 0, -0.024, 32)),
+    (1.500, rx_ring(0.070, 0.078, 0, -0.012, 32)),
+    (1.535, rx_ring(0.080, 0.090, 0, -0.006, 32)),
+    (1.575, rx_ring(0.084, 0.096, 0, 0.002, 32)),
+    (1.615, rx_ring(0.082, 0.094, 0, 0.006, 32)),
+    (1.648, rx_ring(0.068, 0.080, 0, 0.008, 32)),
+    (1.668, rx_ring(0.044, 0.052, 0, 0.008, 32)),
+    (1.678, rx_ring(0.014, 0.016, 0, 0.008, 32)),
+], t=0) | smooth(angle=65) | mat("skin_head", color=_skin, roughness=0.56)
+
+# Exposed skin strip at ankles (z: 0.110..0.198)
+def make_ankle(s) = loft([
+    (0.110, rx_ring(0.035, 0.039, s*0.105, 0.016, 24)),
+    (0.155, rx_ring(0.033, 0.037, s*0.105, 0.014, 24)),
+    (0.198, rx_ring(0.036, 0.040, s*0.105, 0.014, 24)),
+], t=0) | smooth(angle=65)
+skin_ankle_l = make_ankle(-1) | mat("skin_ankle_l", color=_skin, roughness=0.58)
+skin_ankle_r = make_ankle(1) | mat("skin_ankle_r", color=_skin, roughness=0.58)
+
+# Open sculpted hands aligned cleanly with A-pose cuffs (palms facing torso, thumbs facing forward -Y)
+def make_wrist(s) = sweep(rx_ring(0.025, 0.027, 0, 0, 18), [
+    (s*0.398, 0.002, 0.986),
+    (s*0.422, 0.000, 0.946),
+], scale_end=0.88) | smooth(angle=65)
+
+def make_palm(s) = loft([
+    (-0.078, rx_ring(0.012, 0.030, 0, 0, 18)),
+    (-0.042, rx_ring(0.017, 0.038, 0, 0, 18)),
+    (-0.010, rx_ring(0.020, 0.034, 0, 0, 18)),
+    (0.012, rx_ring(0.022, 0.026, 0, 0, 18)),
+], t=0) | rot(0, s*-22, 0) | move(s*0.422, -0.002, 0.942) | smooth(angle=65)
+
+def make_finger(s, dy, len_d) = sweep(rx_ring(0.0075, 0.0082, 0, 0, 10), [
+    (0, dy, 0.005),
+    (s*0.006, dy, -len_d * 0.52),
+    (s*0.002, dy, -len_d),
+], scale_end=0.72) | rot(0, s*-16, 0) | move(s*0.450, -0.002, 0.870) | smooth(angle=65)
+
+def make_thumb(s) = sweep(rx_ring(0.0105, 0.0105, 0, 0, 12), [
+    (s*0.418, -0.026, 0.920),
+    (s*0.412, -0.056, 0.888),
+    (s*0.408, -0.068, 0.860),
+], scale_end=0.70) | smooth(angle=65)
+
+skin_wrist_l = make_wrist(-1) | mat("skin_wrist_l", color=_skin, roughness=0.58)
+skin_wrist_r = make_wrist(1) | mat("skin_wrist_r", color=_skin, roughness=0.58)
+skin_hand_l = make_palm(-1) | mat("skin_hand_l", color=_skin, roughness=0.58)
+skin_hand_r = make_palm(1) | mat("skin_hand_r", color=_skin, roughness=0.58)
+skin_thumb_l = make_thumb(-1) | mat("skin_thumb_l", color=_skin, roughness=0.58)
+skin_thumb_r = make_thumb(1) | mat("skin_thumb_r", color=_skin, roughness=0.58)
+skin_fingers_l = [make_finger(-1, -0.026, 0.058), make_finger(-1, -0.009, 0.066), make_finger(-1, 0.009, 0.061), make_finger(-1, 0.025, 0.048)] | mat("skin_fingers_l", color=_skin, roughness=0.58)
+skin_fingers_r = [make_finger(1, -0.026, 0.058), make_finger(1, -0.009, 0.066), make_finger(1, 0.009, 0.061), make_finger(1, 0.025, 0.048)] | mat("skin_fingers_r", color=_skin, roughness=0.58)
+
+# ====== 3. INNER WHITE CREW-NECK T-SHIRT (#F5F5F5) ======
+inner_shirt = loft([
+    (0.992, rx_ring(0.130, 0.090, 0, 0.008, 32)),
+    (1.035, rx_ring(0.128, 0.090, 0, 0.006, 32)),
+    (1.105, rx_ring(0.136, 0.098, 0, 0.002, 32)),
+    (1.185, rx_ring(0.148, 0.106, 0, -0.008, 32)),
+    (1.265, rx_ring(0.144, 0.098, 0, -0.006, 32)),
+    (1.325, rx_ring(0.130, 0.084, 0, 0.000, 32)),
+    (1.362, rx_ring(0.080, 0.066, 0, 0.000, 32)),
+], t=0) | smooth(angle=65) | mat("inner_shirt_white", color=_white, roughness=0.82)
+
+# Crew-neck ribbed collar (rot at origin FIRST, then move!)
+shirt_collar = torus(0.060, 0.0085, segs=32, rings=14) | rot(8, 0, 0) | move(0, 0.002, 1.362) | smooth(angle=65) | mat("inner_shirt_collar", color=_white, roughness=0.84)
+
+# ====== 4. CROPPED TWO-TONE UTILITY BOMBER JACKET ======
+_front_cut = box(0.092, 0.22, 0.50, z0=1.00, at=(0, -0.14, 0))
+_yoke_cut = box(0.112, 0.22, 0.30, z0=1.24, at=(0, -0.14, 0))
+
+jacket_waist_hem = loft([
+    (1.028, rx_ring(0.146, 0.104, 0, 0.008, 36)),
+    (1.055, rx_ring(0.156, 0.112, 0, 0.006, 36)),
+    (1.080, rx_ring(0.158, 0.112, 0, 0.006, 36)),
+], t=0) | cut(_front_cut) | smooth(angle=55) | mat("jacket_hem_charcoal", color=_charcoal_dark, roughness=0.86)
+
+jacket_lower_body = loft([
+    (1.074, rx_ring(0.160, 0.114, 0, 0.006, 36)),
+    (1.135, rx_ring(0.166, 0.120, 0, 0.002, 36)),
+    (1.200, rx_ring(0.172, 0.124, 0, -0.002, 36)),
+    (1.268, rx_ring(0.174, 0.120, 0, 0.000, 36)),
+], t=0) | cut(_front_cut) | smooth(angle=60) | mat("jacket_body_charcoal", color=_charcoal, roughness=0.76)
+
+jacket_upper_yoke = loft([
+    (1.262, rx_ring(0.176, 0.122, 0, 0.000, 36)),
+    (1.305, rx_ring(0.180, 0.114, 0, 0.004, 36)),
+    (1.348, rx_ring(0.184, 0.098, 0, 0.008, 36)),
+    (1.382, rx_ring(0.096, 0.074, 0, 0.008, 36)),
+], t=0) | cut(_yoke_cut) | smooth(angle=62) | mat("jacket_yoke_teal", color=_teal, roughness=0.70)
+
+jacket_collar_teal = loft([
+    (1.368, rx_ring(0.090, 0.080, 0, 0.008, 32)),
+    (1.402, rx_ring(0.084, 0.076, 0, 0.008, 32)),
+    (1.430, rx_ring(0.082, 0.074, 0, 0.008, 32)),
+], t=0) | cut(box(0.095, 0.14, 0.15, z0=1.35, at=(0, -0.09, 0))) | cut(cyl(0.068, 0.16, segs=28, z0=1.34, at=(0, 0.004, 0))) | smooth(angle=55) | mat("jacket_collar_teal", color=_teal, roughness=0.72)
+
+# Brass vertical front zipper trims (#C8A24A) flanking open center front
+def make_front_zip(s) = sweep(rrect_ring(0.006, 0.007, 0.5, 0, 0, 12), [
+    (s*0.048, -0.105, 1.032),
+    (s*0.048, -0.118, 1.135),
+    (s*0.050, -0.120, 1.245),
+    (s*0.057, -0.102, 1.335),
+    (s*0.059, -0.076, 1.385),
+], scale_end=0.95) | smooth(angle=45)
+jacket_zip_l = make_front_zip(-1) | mat("jacket_zip_brass_l", color=_brass, metallic=0.82, roughness=0.28)
+jacket_zip_r = make_front_zip(1) | mat("jacket_zip_brass_r", color=_brass, metallic=0.82, roughness=0.28)
+
+# Two dark charcoal chest utility pockets + flaps + vertical brass zips (rot BEFORE move!)
+def make_chest_pocket(s) = box(0.072, 0.024, 0.092) | bevel(all, 0.005, segs=2) | rot(-5, 0, s*-22) | move(s*0.106, -0.106, 1.215) | smooth(angle=45)
+def make_chest_flap(s) = box(0.076, 0.028, 0.028) | bevel(all, 0.004, segs=2) | rot(-5, 0, s*-22) | move(s*0.108, -0.110, 1.252) | smooth(angle=45)
+def make_chest_zip(s) = box(0.009, 0.012, 0.060) | bevel(all, 0.002, segs=2) | rot(-5, 0, s*-22) | move(s*0.092, -0.123, 1.210) | smooth(angle=45)
+def make_lower_welt(s) = box(0.068, 0.018, 0.016) | bevel(all, 0.003, segs=2) | rot(0, s*-38, s*-28) | move(s*0.122, -0.098, 1.116)
+
+jacket_chest_pockets = [make_chest_pocket(-1), make_chest_pocket(1), make_chest_flap(-1), make_chest_flap(1)] | mat("jacket_chest_pockets", color=_charcoal_dark, roughness=0.80)
+jacket_chest_zips = [make_chest_zip(-1), make_chest_zip(1)] | mat("jacket_chest_zips_brass", color=_brass, metallic=0.82, roughness=0.28)
+jacket_welt_pockets = [make_lower_welt(-1), make_lower_welt(1)] | mat("jacket_welt_pockets", color=_charcoal_dark, roughness=0.82)
+
+# Full Teal Bomber Sleeves + Smooth Tailored Shoulders + Charcoal Cuffs + Upper-Arm Utility Pockets
+def make_shoulder_cap(s) = sphere(0.076, segs=28, rings=18) | scale(1.06, 0.94, 0.92) | move(s*0.168, 0.008, 1.320) | smooth(angle=65)
+def make_sleeve(s) = sweep(rx_ring(0.064, 0.064, 0, 0, 26), [
+    (s*0.156, 0.008, 1.318),
+    (s*0.236, 0.012, 1.236),
+    (s*0.306, 0.012, 1.140),
+    (s*0.362, 0.004, 1.045),
+    (s*0.394, -0.002, 0.990),
+], scale_end=0.72) | smooth(angle=65)
+def make_cuff(s) = sweep(rx_ring(0.044, 0.044, 0, 0, 24), [
+    (s*0.386, 0.001, 1.006),
+    (s*0.408, -0.005, 0.966),
+], scale_end=0.84) | smooth(angle=55)
+def make_sleeve_pocket(s) = box(0.028, 0.062, 0.088) | bevel(all, 0.005, segs=2) | rot(0, s*-33, 0) | move(s*0.278, 0.012, 1.228) | smooth(angle=45)
+
+jacket_sleeve_l = [make_shoulder_cap(-1), make_sleeve(-1)] | mat("jacket_sleeve_teal_l", color=_teal, roughness=0.72)
+jacket_sleeve_r = [make_shoulder_cap(1), make_sleeve(1)] | mat("jacket_sleeve_teal_r", color=_teal, roughness=0.72)
+jacket_cuff_l = make_cuff(-1) | mat("jacket_cuff_charcoal_l", color=_charcoal_dark, roughness=0.86)
+jacket_cuff_r = make_cuff(1) | mat("jacket_cuff_charcoal_r", color=_charcoal_dark, roughness=0.86)
+jacket_sleeve_pocket_l = make_sleeve_pocket(-1) | mat("jacket_sleeve_pocket_l", color=_charcoal_dark, roughness=0.82)
+jacket_sleeve_pocket_r = make_sleeve_pocket(1) | mat("jacket_sleeve_pocket_r", color=_charcoal_dark, roughness=0.82)
+
+# ====== 5. CARGO JOGGER PANTS (#46484A) ======
+pants_pelvis = loft([
+    (0.775, rx_ring(0.118, 0.102, 0, 0.016, 32)),
+    (0.845, rx_ring(0.168, 0.120, 0, 0.024, 32)),
+    (0.905, rx_ring(0.164, 0.114, 0, 0.018, 32)),
+    (0.960, rx_ring(0.144, 0.100, 0, 0.012, 32)),
+    (1.005, rx_ring(0.132, 0.090, 0, 0.008, 32)),
+], t=0) | smooth(angle=65) | mat("pants_pelvis_charcoal", color=_pants, roughness=0.86)
+
+pants_waistband = loft([
+    (0.978, rx_ring(0.140, 0.096, 0, 0.010, 32)),
+    (1.008, rx_ring(0.136, 0.094, 0, 0.008, 32)),
+], t=0) | smooth(angle=55) | mat("pants_waistband", color=_pants_dark, roughness=0.88)
+
+def make_pant_leg(s) = loft([
+    (0.185, rx_ring(0.044, 0.048, s*0.105, 0.014, 28)),
+    (0.225, rx_ring(0.056, 0.062, s*0.105, 0.014, 28)),
+    (0.320, rx_ring(0.066, 0.072, s*0.104, 0.016, 28)),
+    (0.420, rx_ring(0.064, 0.070, s*0.102, 0.012, 28)),
+    (0.495, rx_ring(0.068, 0.074, s*0.099, 0.004, 28)),
+    (0.585, rx_ring(0.084, 0.088, s*0.095, 0.004, 28)),
+    (0.700, rx_ring(0.095, 0.098, s*0.090, 0.010, 28)),
+    (0.815, rx_ring(0.098, 0.102, s*0.085, 0.018, 28)),
+    (0.875, rx_ring(0.092, 0.098, s*0.080, 0.022, 28)),
+], t=0) | smooth(angle=65)
+
+def make_ankle_cuff(s) = loft([
+    (0.175, rx_ring(0.046, 0.050, s*0.105, 0.014, 28)),
+    (0.212, rx_ring(0.048, 0.052, s*0.105, 0.014, 28)),
+], t=0) | smooth(angle=55)
+
+# Outer mid-thigh cargo pockets + flaps (rot BEFORE move!)
+def make_cargo_pocket(s) = box(0.036, 0.118, 0.155) | bevel(all, 0.008, segs=3) | rot(0, s*-5, 0) | move(s*0.184, 0.006, 0.650) | smooth(angle=50)
+def make_cargo_flap(s) = box(0.042, 0.124, 0.036) | bevel(all, 0.006, segs=2) | rot(0, s*-5, 0) | move(s*0.189, 0.006, 0.718) | smooth(angle=45)
+def make_back_pocket(s) = box(0.092, 0.018, 0.016) | bevel(all, 0.003, segs=2) | move(s*0.072, 0.126, 0.915)
+
+pants_leg_l = make_pant_leg(-1) | mat("pants_leg_l", color=_pants, roughness=0.86)
+pants_leg_r = make_pant_leg(1) | mat("pants_leg_r", color=_pants, roughness=0.86)
+pants_cuff_l = make_ankle_cuff(-1) | mat("pants_cuff_l", color=_pants_dark, roughness=0.88)
+pants_cuff_r = make_ankle_cuff(1) | mat("pants_cuff_r", color=_pants_dark, roughness=0.88)
+pants_cargo_l = [make_cargo_pocket(-1), make_cargo_flap(-1)] | mat("pants_cargo_l", color=_pants_dark, roughness=0.88)
+pants_cargo_r = [make_cargo_pocket(1), make_cargo_flap(1)] | mat("pants_cargo_r", color=_pants_dark, roughness=0.88)
+pants_back_pockets = [make_back_pocket(-1), make_back_pocket(1)] | mat("pants_back_pockets", color=_pants_dark, roughness=0.88)
+
+# ====== 6. HIGH-TOP SNEAKERS (flat on ground plane z=0) ======
+def make_sole(s) = loft([
+    (0.000, rrect_ring(0.049, 0.118, 0.5, s*0.105, -0.042, 28)),
+    (0.015, rrect_ring(0.050, 0.119, 0.5, s*0.105, -0.042, 28)),
+], t=0) | smooth(angle=45)
+
+def make_midsole(s) = loft([
+    (0.014, rrect_ring(0.048, 0.116, 0.5, s*0.105, -0.042, 28)),
+    (0.036, rrect_ring(0.047, 0.114, 0.5, s*0.105, -0.042, 28)),
+], t=0) | smooth(angle=45)
+
+def make_upper_white(s) = loft([
+    (0.034, rrect_ring(0.045, 0.110, 0.5, s*0.105, -0.040, 28)),
+    (0.068, rrect_ring(0.043, 0.098, 0.5, s*0.105, -0.030, 28)),
+    (0.095, rrect_ring(0.041, 0.062, 0.5, s*0.105, 0.002, 28)),
+    (0.116, rrect_ring(0.041, 0.048, 0.5, s*0.105, 0.014, 28)),
+], t=0) | smooth(angle=55)
+
+def make_teal_collar(s) = loft([
+    (0.092, rx_ring(0.045, 0.052, s*0.105, 0.014, 26)),
+    (0.128, rx_ring(0.045, 0.052, s*0.105, 0.014, 26)),
+], t=0) | smooth(angle=55)
+
+def make_teal_heel(s) = loft([
+    (0.034, rrect_ring(0.048, 0.044, 0.5, s*0.105, 0.032, 24)),
+    (0.072, rrect_ring(0.046, 0.040, 0.5, s*0.105, 0.034, 24)),
+    (0.096, rrect_ring(0.045, 0.038, 0.5, s*0.105, 0.034, 24)),
+], t=0) | smooth(angle=55)
+
+def make_teal_toe(s) = loft([
+    (0.034, rx_ring(0.047, 0.048, s*0.105, -0.104, 24)),
+    (0.056, rx_ring(0.044, 0.042, s*0.105, -0.104, 24)),
+], t=0) | smooth(angle=55)
+
+def make_lace(s, i) = box(0.052, 0.012, 0.009) | bevel(all, 0.002, segs=1) | rot(36, 0, 0) | move(s*0.105, -0.048 + i*0.016, 0.078 + i*0.012)
+
+sneaker_sole_l = make_sole(-1) | mat("sneaker_sole_gum_l", color=_gum, roughness=0.90)
+sneaker_sole_r = make_sole(1) | mat("sneaker_sole_gum_r", color=_gum, roughness=0.90)
+sneaker_midsole_l = make_midsole(-1) | mat("sneaker_midsole_white_l", color=_white, roughness=0.60)
+sneaker_midsole_r = make_midsole(1) | mat("sneaker_midsole_white_r", color=_white, roughness=0.60)
+sneaker_upper_l = make_upper_white(-1) | mat("sneaker_upper_white_l", color=_white, roughness=0.52)
+sneaker_upper_r = make_upper_white(1) | mat("sneaker_upper_white_r", color=_white, roughness=0.52)
+sneaker_teal_l = [make_teal_collar(-1), make_teal_heel(-1), make_teal_toe(-1)] | mat("sneaker_teal_l", color=_teal, roughness=0.55)
+sneaker_teal_r = [make_teal_collar(1), make_teal_heel(1), make_teal_toe(1)] | mat("sneaker_teal_r", color=_teal, roughness=0.55)
+sneaker_laces_l = [make_lace(-1, i) for i in range(4)] | mat("sneaker_laces_l", color=_white, roughness=0.80)
+sneaker_laces_r = [make_lace(1, i) for i in range(4)] | mat("sneaker_laces_r", color=_white, roughness=0.80)
