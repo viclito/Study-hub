@@ -44,8 +44,8 @@ const LOCAL_SEATS_BY_MODEL: Record<string, LocalSeatDef[]> = {
     { lx: 1.2, lz: 0.98, targetX: 1.2, targetZ: 0, seatY: 0.06 },
   ],
   sofa: [
-    { lx: -0.42, lz: -0.1, targetX: -0.42, targetZ: -1.0, seatY: 0.06 },
-    { lx: 0.42, lz: -0.1, targetX: 0.42, targetZ: -1.0, seatY: 0.06 },
+    { lx: -0.42, lz: -0.18, targetX: -0.42, targetZ: -1.0, seatY: 0.1 },
+    { lx: 0.42, lz: -0.18, targetX: 0.42, targetZ: -1.0, seatY: 0.1 },
   ],
   reception_desk: [{ lx: 0, lz: -0.68, targetX: 0, targetZ: 0.4, seatY: 0.04 }],
   beanbag: [{ lx: 0, lz: -0.05, targetX: 0, targetZ: -1.0, seatY: -0.08 }],
@@ -410,7 +410,7 @@ export function createOverflowSeatForZone(
     seat: {
       seatId: `lounge-sofa-extra-${displayNumber}`,
       zone: zone === 'LECTURER_ROOM' ? 'LECTURER_ROOM' : 'LOUNGE',
-      position: [fx, 0.06, fz + (isNorth ? 0.1 : -0.1)],
+      position: [fx, 0.1, fz + (isNorth ? 0.18 : -0.18)],
       yaw: rotY,
     },
     model: 'sofa',

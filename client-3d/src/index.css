@@ -104,13 +104,28 @@ select {
 
 @media (max-width: 720px) {
   .mobile-bottom-nav {
-    gap: 4px !important;
-    padding: 5px 6px !important;
+    width: calc(100vw - 12px) !important;
+    max-width: calc(100vw - 12px) !important;
+    justify-content: space-between !important;
+    gap: 2px !important;
+    padding: 4px 5px !important;
+    overflow-x: visible !important;
   }
   .mobile-bottom-nav > button {
-    padding: 7px 9px !important;
-    font-size: 11px !important;
-    gap: 4px !important;
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+    align-items: center !important;
+    padding: 6px 3px !important;
+    font-size: 10px !important;
+    line-height: 1.1 !important;
+    gap: 2px !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+  .mobile-bottom-nav > button .nav-chevron {
+    display: none !important;
   }
   .desktop-hint-pill {
     display: none !important;

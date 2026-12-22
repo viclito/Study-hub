@@ -330,8 +330,8 @@ export function Avatar3D({
 
     if (isRemote && rootRef.current) {
       frameTick.current += 1;
-      // Seated remote crowd bots barely move — throttle drastically for smooth 60 FPS!
-      if (seated && frameTick.current > 2 && frameTick.current % 12 !== 0) {
+      // Ensure remote avatars settle fully into their Sit/Idle clip before throttling
+      if (seated && frameTick.current > 20 && frameTick.current % 12 !== 0) {
         accumDt.current += dt;
         return;
       }

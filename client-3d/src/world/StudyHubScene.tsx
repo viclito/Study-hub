@@ -266,8 +266,30 @@ function PlayerRig({
   const targetMarkerRef = useRef<THREE.Mesh>(null);
   const controlsRef = useRef<OrbitControlsImpl>(null);
   const heldKeys = useRef<Set<string>>(new Set());
-  const pos = useRef(new THREE.Vector3(0, 0, 10.5));
-  const yaw = useRef(0);
+  const savedPose = useMemo(() => {
+    try {
+      const raw = window.localStorage.getItem('studyhub_last_pose_v1');
+      if (!raw) return null;
+      const p = JSON.parse(raw) as { x?: number; z?: number; yaw?: number };
+      if (
+        typeof p.x === 'number' &&
+        typeof p.z === 'number' &&
+        Number.isFinite(p.x) &&
+        Number.isFinite(p.z) &&
+        p.x > -26 &&
+        p.x < 27 &&
+        p.z > -15 &&
+        p.z < 15
+      ) {
+        return { x: p.x, z: p.z, yaw: typeof p.yaw === 'number' && Number.isFinite(p.yaw) ? p.yaw : 0 };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }, []);
+  const pos = useRef(new THREE.Vector3(savedPose?.x ?? 0, 0, savedPose?.z ?? 10.5));
+  const yaw = useRef(savedPose?.yaw ?? 0);
   const pathRef = useRef<[number, number][]>([]);
   const lastHandledGoalToken = useRef(0);
   const lastExternalGoalToken = useRef(0);
@@ -531,6 +553,19 @@ function PlayerRig({
     if (nearId !== lastNearId.current) {
       lastNearId.current = nearId;
       onNearSeatChange(best);
+    }
+
+    // Save last pose locally so closing & reopening the app restores exact room/spot
+    const poseKey = `${pos.current.x.toFixed(2)},${pos.current.z.toFixed(2)},${yaw.current.toFixed(2)}`;
+    if (poseKey !== lastSentKeyRef.current.split(',').slice(0, 3).join(',')) {
+      try {
+        window.localStorage.setItem(
+          'studyhub_last_pose_v1',
+          JSON.stringify({ x: pos.current.x, z: pos.current.z, yaw: yaw.current }),
+        );
+      } catch {
+        // Ignore storage errors
+      }
     }
 
     // Broadcast local position over STOMP at ~10 Hz when moving, or heartbeat every 2.5s

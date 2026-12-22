@@ -1430,9 +1430,9 @@ export default function App() {
               whiteSpace: 'nowrap',
             }}
           >
-            <Compass size={15} /> Rooms
-            {pendingCoStudyCount > 0 ? ` (${pendingCoStudyCount})` : ''}
-            <ChevronUp size={13} style={{ opacity: 0.7 }} />
+            <Compass size={15} />
+            <span>Rooms{pendingCoStudyCount > 0 ? ` (${pendingCoStudyCount})` : ''}</span>
+            <ChevronUp className="nav-chevron" size={13} style={{ opacity: 0.7 }} />
           </button>
 
           <button
@@ -1451,9 +1451,9 @@ export default function App() {
               whiteSpace: 'nowrap',
             }}
           >
-            <LayoutGrid size={15} /> Tools
-            {waitingBoothIds.size > 0 ? ` (${waitingBoothIds.size})` : ''}
-            <ChevronUp size={13} style={{ opacity: 0.7 }} />
+            <LayoutGrid size={15} />
+            <span>Tools{waitingBoothIds.size > 0 ? ` (${waitingBoothIds.size})` : ''}</span>
+            <ChevronUp className="nav-chevron" size={13} style={{ opacity: 0.7 }} />
           </button>
 
           <button
@@ -1494,8 +1494,9 @@ export default function App() {
               whiteSpace: 'nowrap',
             }}
           >
-            <Gamepad2 size={15} /> Joystick
-            <ChevronUp size={13} style={{ opacity: 0.7 }} />
+            <Gamepad2 size={15} />
+            <span>Joystick</span>
+            <ChevronUp className="nav-chevron" size={13} style={{ opacity: 0.7 }} />
           </button>
 
           {!authSession && (
