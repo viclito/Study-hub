@@ -79,10 +79,29 @@ export function RoomAccessModal({
   const visibleSessions = isMeeting ? myMeetings : filtered;
 
   const copyCode = async (id: string, code: string) => {
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(code);
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(code);
+        copied = true;
+      }
     } catch {
-      // Ignore clipboard permission errors in sandboxed views
+      copied = false;
+    }
+    if (!copied) {
+      try {
+        const el = document.createElement('textarea');
+        el.value = code;
+        el.setAttribute('readonly', '');
+        el.style.position = 'fixed';
+        el.style.opacity = '0';
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand('copy');
+        document.body.removeChild(el);
+      } catch {
+        // Ignore clipboard permission errors in sandboxed views
+      }
     }
     setCopiedId(id);
     window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);

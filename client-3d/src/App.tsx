@@ -25,11 +25,14 @@ import {
   dtoToHallSettings,
   fetchActiveHalls,
   LivePeerState,
+  loadSavedAuthSession,
   loginGuestSession,
+  loginWithGoogleIdToken,
   publishAvatarMove,
   saveAvatarApi,
   updateHallApi,
 } from './net/studyHubNet';
+import { signInWithGoogleNative } from './net/googleAuth';
 import { getCrowdSeatedSeatIds, MAX_LOBBY_CAPACITY } from './world/CrowdManager';
 import { CO_STUDY_AREAS, computeCoStudyChairs, createOverflowSeatForZone, OverflowSeatDef, SEATS } from './world/layout';
 import type { Client } from '@stomp/stompjs';
@@ -188,6 +191,8 @@ export default function App() {
   const [stompStatus, setStompStatus] = useState<'connecting' | 'live' | 'offline'>('offline');
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
   const [livePeers, setLivePeers] = useState<LivePeerState[]>([]);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const stompClientRef = useRef<Client | null>(null);
   const livePeersMapRef = useRef<Map<string, LivePeerState>>(new Map());
   const avatarConfigRef = useRef<AvatarConfig>(avatarConfig);
@@ -205,55 +210,85 @@ export default function App() {
     }
   }, [avatarConfig, authSession?.accessToken]);
 
-  // Connect real Neon PostgreSQL guest session + STOMP WebSocket broker
+  const connectWithSession = useCallback(
+    async (session: AuthSession, isCancelled: () => boolean): Promise<Client | null> => {
+      setAuthSession(session);
+      setBackendUp(true);
+      setAuthError(null);
+
+      try {
+        const remoteHalls = await fetchActiveHalls(session.accessToken);
+        if (!isCancelled() && remoteHalls.length > 0) {
+          setHalls(remoteHalls.slice(0, MAX_ATMOSPHERES_PER_STAFF));
+          setActiveHallId(remoteHalls[0].id);
+        }
+      } catch {
+        // Keep initial local classrooms if DB has none yet
+      }
+
+      if (isCancelled()) return null;
+      const client = connectStudyHubStomp(session.accessToken, session.user.id, {
+        onStatus: (status) => {
+          if (!isCancelled()) setStompStatus(status);
+        },
+        onPeerMove: (peer) => {
+          if (isCancelled()) return;
+          livePeersMapRef.current.set(peer.userId, peer);
+          setLivePeers(Array.from(livePeersMapRef.current.values()));
+        },
+        onHallEvent: (dto) => {
+          if (isCancelled()) return;
+          setHalls((prev) => {
+            if (dto.status === 'ARCHIVED') {
+              return prev.filter((h) => h.id !== dto.id);
+            }
+            const mapped = dtoToHallSettings(dto);
+            const idx = prev.findIndex((h) => h.id === mapped.id);
+            if (idx >= 0) {
+              const copy = [...prev];
+              copy[idx] = mapped;
+              return copy;
+            }
+            return [...prev, mapped].slice(-MAX_ATMOSPHERES_PER_STAFF);
+          });
+        },
+      });
+      stompClientRef.current = client;
+      return client;
+    },
+    [],
+  );
+
+  const handleGoogleSignIn = useCallback(async () => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      const idToken = await signInWithGoogleNative();
+      const session = await loginWithGoogleIdToken(idToken);
+      stompClientRef.current?.deactivate();
+      await connectWithSession(session, () => false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google Sign-In failed.';
+      setAuthError(msg);
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [connectWithSession]);
+
+  // Connect saved Google session or local dev guest session + STOMP WebSocket broker
   useEffect(() => {
     let cancelled = false;
     let client: Client | null = null;
 
-    loginGuestSession(avatarConfigRef.current.displayName || 'Study Learner', role)
+    const saved = loadSavedAuthSession();
+    const sessionPromise = saved
+      ? Promise.resolve(saved)
+      : loginGuestSession(avatarConfigRef.current.displayName || 'Study Learner', role);
+
+    sessionPromise
       .then(async (session) => {
         if (cancelled) return;
-        setAuthSession(session);
-        setBackendUp(true);
-
-        // Hydrate real study halls from Neon PostgreSQL if present
-        try {
-          const remoteHalls = await fetchActiveHalls(session.accessToken);
-          if (!cancelled && remoteHalls.length > 0) {
-            setHalls(remoteHalls.slice(0, MAX_ATMOSPHERES_PER_STAFF));
-            setActiveHallId(remoteHalls[0].id);
-          }
-        } catch {
-          // Keep initial local classrooms if DB has none yet
-        }
-
-        client = connectStudyHubStomp(session.accessToken, session.user.id, {
-          onStatus: (status) => {
-            if (!cancelled) setStompStatus(status);
-          },
-          onPeerMove: (peer) => {
-            if (cancelled) return;
-            livePeersMapRef.current.set(peer.userId, peer);
-            setLivePeers(Array.from(livePeersMapRef.current.values()));
-          },
-          onHallEvent: (dto) => {
-            if (cancelled) return;
-            setHalls((prev) => {
-              if (dto.status === 'ARCHIVED') {
-                return prev.filter((h) => h.id !== dto.id);
-              }
-              const mapped = dtoToHallSettings(dto);
-              const idx = prev.findIndex((h) => h.id === mapped.id);
-              if (idx >= 0) {
-                const copy = [...prev];
-                copy[idx] = mapped;
-                return copy;
-              }
-              return [...prev, mapped].slice(-MAX_ATMOSPHERES_PER_STAFF);
-            });
-          },
-        });
-        stompClientRef.current = client;
+        client = await connectWithSession(session, () => cancelled);
       })
       .catch(() => {
         if (!cancelled) {
@@ -1335,8 +1370,69 @@ export default function App() {
             <Gamepad2 size={15} /> Joystick
             <ChevronUp size={13} style={{ opacity: 0.7 }} />
           </button>
+
+          {!authSession && (
+            <button
+              onClick={handleGoogleSignIn}
+              disabled={authBusy}
+              style={{
+                border: 'none',
+                borderRadius: 10,
+                padding: '8px 14px',
+                fontSize: 12.5,
+                fontWeight: 700,
+                color: '#fff',
+                background: 'var(--sage)',
+                opacity: authBusy ? 0.65 : 1,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {authBusy ? 'Signing in...' : 'Sign in'}
+            </button>
+          )}
         </div>
       </div>
+
+      {authError && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 56,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 70,
+            maxWidth: '90vw',
+            background: '#fdf2f0',
+            border: '1.5px solid var(--danger)',
+            color: 'var(--danger)',
+            borderRadius: 12,
+            padding: '8px 12px',
+            fontSize: 12,
+            fontWeight: 600,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            boxShadow: '0 6px 20px rgba(44,48,46,0.12)',
+          }}
+        >
+          <span>{authError}</span>
+          <button
+            onClick={() => setAuthError(null)}
+            style={{
+              border: 'none',
+              background: 'transparent',
+              color: 'var(--danger)',
+              fontWeight: 700,
+              fontSize: 14,
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {(modal === 'meeting-access' || modal === 'costudy-access') && (
         <RoomAccessModal

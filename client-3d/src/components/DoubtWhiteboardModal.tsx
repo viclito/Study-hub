@@ -251,6 +251,12 @@ function useRoomMedia() {
       setScreenOn(false);
       return;
     }
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
+      setMediaError(
+        'Screen sharing is not supported inside the mobile app yet. Use Camera to show your notes instead.',
+      );
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
         video: true,

@@ -59,15 +59,63 @@ function getWsUrl(): string {
   return `${proto}//${window.location.host}/ws/world`;
 }
 
-/** Per-tab client key so opening two browser tabs gives two independent real multiplayer learners. */
+/** Persistent client key (localStorage on mobile so relaunching keeps identity; sessionStorage fallback). */
 export function getTabClientKey(): string {
-  const key = 'studyhub_tab_client_key';
-  let value = window.sessionStorage.getItem(key);
+  const key = 'studyhub_client_key';
+  const isNative =
+    typeof window !== 'undefined' &&
+    Boolean((window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.());
+  const store = isNative ? window.localStorage : window.sessionStorage;
+  let value = store.getItem(key);
   if (!value) {
-    value = `tab-${Math.random().toString(36).slice(2, 10)}`;
-    window.sessionStorage.setItem(key, value);
+    value = `${isNative ? 'mob' : 'tab'}-${Math.random().toString(36).slice(2, 10)}`;
+    store.setItem(key, value);
   }
   return value;
+}
+
+const AUTH_STORAGE_KEY = 'studyhub_auth_session';
+
+export function loadSavedAuthSession(): AuthSession | null {
+  try {
+    const raw = window.localStorage.getItem(AUTH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AuthSession;
+    return parsed?.accessToken && parsed?.user?.id ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveAuthSession(session: AuthSession): void {
+  try {
+    window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearAuthSession(): void {
+  try {
+    window.localStorage.removeItem(AUTH_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function loginWithGoogleIdToken(idToken: string): Promise<AuthSession> {
+  const res = await fetch(`${API_BASE}/api/auth/google/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ idToken }),
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error(`Google login rejected by server (${res.status})${detail ? `: ${detail}` : ''}`);
+  }
+  const session: AuthSession = await res.json();
+  saveAuthSession(session);
+  return session;
 }
 
 export async function loginGuestSession(
@@ -230,6 +278,19 @@ export function connectStudyHubStomp(
     onStompError: () => handlers.onStatus('offline'),
   });
   client.activate();
+
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'visible' && !client.connected && !client.active) {
+      client.activate();
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  const originalDeactivate = client.deactivate.bind(client);
+  client.deactivate = async () => {
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    return originalDeactivate();
+  };
+
   return client;
 }
 
