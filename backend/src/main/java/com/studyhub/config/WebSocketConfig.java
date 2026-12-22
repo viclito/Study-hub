@@ -38,7 +38,15 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @Override
     public void registerStompEndpoints(StompEndpointRegistry registry) {
         registry.addEndpoint("/ws/world")
-                .setAllowedOriginPatterns("http://localhost:*", "http://127.0.0.1:*");
+                .setAllowedOriginPatterns(
+                        "http://localhost",
+                        "http://localhost:*",
+                        "https://localhost",
+                        "https://localhost:*",
+                        "http://127.0.0.1:*",
+                        "capacitor://localhost",
+                        "ionic://localhost"
+                );
     }
 
     @Override
