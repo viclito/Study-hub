@@ -24,6 +24,13 @@ import {
   playCheckInChime,
 } from './components/CheckInModal';
 import { DoubtWhiteboardModal } from './components/DoubtWhiteboardModal';
+import {
+  deleteExamResult,
+  ExamResultModal,
+  ExamResultRecord,
+  loadExamResults,
+  saveExamResult,
+} from './components/ExamResultModal';
 import { LecturerControlModal } from './components/LecturerControlModal';
 import { LobbyBrowserModal } from './components/LobbyBrowserModal';
 import { LobbyHubScreen, SignInScreen } from './components/OnboardingFlow';
@@ -299,6 +306,10 @@ export default function App() {
   const [checkInSecondsLeft, setCheckInSecondsLeft] = useState(DEFAULT_CHECK_IN_MINUTES * 60);
   const [checkInRespondSeconds, setCheckInRespondSeconds] = useState(CHECK_IN_RESPONSE_SECONDS);
   const [awayPausedZone, setAwayPausedZone] = useState<ZoneType | null>(null);
+  const [examResults, setExamResults] = useState<ExamResultRecord[]>(() => loadExamResults());
+  const [examPromptDuration, setExamPromptDuration] = useState<number | null>(null);
+  const prevZoneRef = useRef<ZoneType>(zone);
+  const examEnteredAtRef = useRef<number | null>(null);
   const checkInDueAtRef = useRef<number>(Date.now() + DEFAULT_CHECK_IN_MINUTES * 60 * 1000);
   const checkInResponseDueAtRef = useRef<number>(Date.now() + CHECK_IN_RESPONSE_SECONDS * 1000);
   const checkInMinutesRef = useRef(checkInMinutes);
@@ -880,6 +891,25 @@ export default function App() {
   useEffect(() => {
     setIdleInRoomSeconds(0);
   }, [zone, seatedSpot]);
+
+  // Prompt user to log exam name & marks whenever exiting Exam Hall
+  useEffect(() => {
+    const prev = prevZoneRef.current;
+    prevZoneRef.current = zone;
+    if (!enteredLobby || !authSession) {
+      examEnteredAtRef.current = null;
+      return;
+    }
+    if (zone === 'EXAM_HALL' && prev !== 'EXAM_HALL') {
+      examEnteredAtRef.current = Date.now();
+    } else if (prev === 'EXAM_HALL' && zone !== 'EXAM_HALL') {
+      const durationSec = examEnteredAtRef.current
+        ? Math.max(0, Math.round((Date.now() - examEnteredAtRef.current) / 1000))
+        : 0;
+      examEnteredAtRef.current = null;
+      setExamPromptDuration(durationSec);
+    }
+  }, [zone, enteredLobby, authSession]);
 
   // Auto-sit after standing idle for 30 seconds inside a study/break room entered manually!
   useEffect(() => {
@@ -2096,7 +2126,33 @@ export default function App() {
           breakSeconds={breakSeconds}
           zoneSeconds={zoneSeconds}
           helperPoints={helperPoints}
+          examResults={examResults}
+          onAddExam={() => {
+            setModal(null);
+            setExamPromptDuration(0);
+          }}
+          onDeleteExam={(id) => {
+            setExamResults(deleteExamResult(id));
+          }}
           onClose={() => setModal(null)}
+        />
+      )}
+
+      {examPromptDuration !== null && (
+        <ExamResultModal
+          defaultExamHint={activeHall.subjectTag || activeHall.name}
+          durationSeconds={examPromptDuration}
+          onSave={(entry) => {
+            const next = saveExamResult(entry);
+            setExamResults(next);
+            setExamPromptDuration(null);
+            const pct =
+              entry.totalMarks > 0
+                ? Math.round((entry.marksObtained / entry.totalMarks) * 100)
+                : 0;
+            showToast(`Saved: ${entry.examName} (${entry.marksObtained}/${entry.totalMarks} · ${pct}%)`);
+          }}
+          onSkip={() => setExamPromptDuration(null)}
         />
       )}
 

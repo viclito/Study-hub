@@ -1,6 +1,7 @@
-import { useMemo } from 'react';
-import { Flame, TrendingDown, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Award, Flame, Plus, Trash2, TrendingDown, X } from 'lucide-react';
 import { formatHms, ZONE_META, ZoneType } from '../world/types';
+import { ExamResultRecord } from './ExamResultModal';
 
 export interface DailyStudyRecord {
   date: string; // YYYY-MM-DD
@@ -61,6 +62,9 @@ interface AnalyticsModalProps {
   breakSeconds: number;
   zoneSeconds: Record<ZoneType, number>;
   helperPoints: number;
+  examResults: ExamResultRecord[];
+  onAddExam: () => void;
+  onDeleteExam: (id: string) => void;
   onClose: () => void;
 }
 
@@ -69,10 +73,24 @@ export function AnalyticsModal({
   breakSeconds,
   zoneSeconds,
   helperPoints,
+  examResults,
+  onAddExam,
+  onDeleteExam,
   onClose,
 }: AnalyticsModalProps) {
+  const [tab, setTab] = useState<'study' | 'exams'>('study');
   const maxZoneVal = Math.max(1, ...Object.values(zoneSeconds));
   const todayIso = new Date().toISOString().slice(0, 10);
+
+  const examStats = useMemo(() => {
+    if (examResults.length === 0) {
+      return { count: 0, avgPct: 0, bestPct: 0 };
+    }
+    const pcts = examResults.map((e) => (e.totalMarks > 0 ? Math.round((e.marksObtained / e.totalMarks) * 100) : 0));
+    const avgPct = Math.round(pcts.reduce((s, v) => s + v, 0) / pcts.length);
+    const bestPct = Math.max(...pcts);
+    return { count: examResults.length, avgPct, bestPct };
+  }, [examResults]);
 
   const { last7Days, bestDay, lackingDay, maxDayFocus, avgFocus } = useMemo(() => {
     const history = loadDailyHistory();
@@ -155,6 +173,218 @@ export function AnalyticsModal({
           </button>
         </div>
 
+        {/* Clean 2-tab pill switcher */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: 4,
+            background: 'rgba(255,255,255,0.75)',
+            border: '1px solid rgba(44,48,46,0.07)',
+            borderRadius: 999,
+            padding: 4,
+          }}
+        >
+          {([
+            { id: 'study', label: 'Study' },
+            { id: 'exams', label: examResults.length > 0 ? `Exams (${examResults.length})` : 'Exams' },
+          ] as const).map((t) => {
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                onClick={() => setTab(t.id)}
+                style={{
+                  border: 'none',
+                  borderRadius: 999,
+                  padding: '8px 12px',
+                  fontSize: 13,
+                  fontWeight: 700,
+                  background: active
+                    ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)'
+                    : 'transparent',
+                  color: active ? '#1E211F' : '#575B54',
+                  boxShadow: active ? '0 3px 10px rgba(245,170,8,0.24)' : 'none',
+                  cursor: 'pointer',
+                }}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {tab === 'exams' ? (
+          <>
+            {/* Exam summary pills */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+              {[
+                { label: 'Written', val: `${examStats.count}`, dot: '#3B6E8C' },
+                { label: 'Average', val: examStats.count > 0 ? `${examStats.avgPct}%` : '—', dot: '#F5AA08' },
+                { label: 'Best', val: examStats.count > 0 ? `${examStats.bestPct}%` : '—', dot: '#5D8A66' },
+              ].map((m) => (
+                <div
+                  key={m.label}
+                  style={{
+                    background: '#fff',
+                    border: '1px solid rgba(44, 48, 46, 0.06)',
+                    borderRadius: 18,
+                    padding: '11px 12px',
+                    boxShadow: '0 4px 12px rgba(44,48,46,0.04)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--ink-muted)' }}>
+                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: m.dot, flexShrink: 0 }} />
+                    <span>{m.label}</span>
+                  </div>
+                  <div className="mono-timer" style={{ fontSize: 17, marginTop: 4 }}>
+                    {m.val}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <button
+              onClick={onAddExam}
+              style={{
+                border: 'none',
+                borderRadius: 999,
+                padding: '10px 16px',
+                fontSize: 13,
+                fontWeight: 800,
+                background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+                color: '#1E211F',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                boxShadow: '0 5px 14px rgba(245,170,8,0.24)',
+                cursor: 'pointer',
+              }}
+            >
+              <Plus size={15} /> Log Exam Score
+            </button>
+
+            <div
+              style={{
+                background: '#fff',
+                border: '1px solid rgba(44, 48, 46, 0.06)',
+                borderRadius: 18,
+                padding: 12,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+                boxShadow: '0 4px 12px rgba(44,48,46,0.04)',
+              }}
+            >
+              {examResults.length === 0 ? (
+                <div
+                  style={{
+                    padding: '22px 12px',
+                    textAlign: 'center',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: 8,
+                    color: '#6B6E6B',
+                  }}
+                >
+                  <Award size={26} color="#D49A14" />
+                  <div style={{ fontSize: 13.5, fontWeight: 700, color: '#1E211F' }}>
+                    No exams logged yet
+                  </div>
+                  <div style={{ fontSize: 12, fontWeight: 600 }}>
+                    Scores appear after you exit Exam Hall.
+                  </div>
+                </div>
+              ) : (
+                examResults.map((exam) => {
+                  const pct =
+                    exam.totalMarks > 0
+                      ? Math.round((exam.marksObtained / exam.totalMarks) * 100)
+                      : 0;
+                  const tone =
+                    pct >= 75
+                      ? { color: '#4E7C57', bg: 'rgba(93,138,102,0.14)' }
+                      : pct >= 50
+                        ? { color: '#9C6D00', bg: 'rgba(245,170,8,0.18)' }
+                        : { color: '#C44E48', bg: 'rgba(196,78,72,0.12)' };
+                  return (
+                    <div
+                      key={exam.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 10,
+                        padding: '10px 10px',
+                        borderRadius: 14,
+                        background: '#F8F7F2',
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div
+                          style={{
+                            fontSize: 13.5,
+                            fontWeight: 800,
+                            color: '#1E211F',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {exam.examName}
+                        </div>
+                        <div style={{ fontSize: 11, fontWeight: 600, color: '#6B6E6B', marginTop: 2 }}>
+                          {formatDayLabel(exam.date)}
+                          {exam.durationSeconds > 0 ? ` · ${formatShortDuration(exam.durationSeconds)}` : ''}
+                        </div>
+                      </div>
+
+                      <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                        <div className="mono-timer" style={{ fontSize: 13, color: '#1E211F' }}>
+                          {exam.marksObtained}/{exam.totalMarks}
+                        </div>
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            marginTop: 2,
+                            fontSize: 10.5,
+                            fontWeight: 800,
+                            color: tone.color,
+                            background: tone.bg,
+                            padding: '1px 7px',
+                            borderRadius: 999,
+                          }}
+                        >
+                          {pct}%
+                        </span>
+                      </div>
+
+                      <button
+                        onClick={() => onDeleteExam(exam.id)}
+                        aria-label={`Delete ${exam.examName}`}
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          color: '#9BA09A',
+                          padding: 4,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </>
+        ) : (
+          <>
         {/* Today summary */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
           {[
@@ -403,6 +633,8 @@ export function AnalyticsModal({
             },
           )}
         </div>
+          </>
+        )}
       </div>
     </div>
   );
