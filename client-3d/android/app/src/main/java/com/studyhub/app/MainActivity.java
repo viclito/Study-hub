@@ -36,7 +36,6 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     public void onResume() {
         super.onResume();
         applyLightSystemBars();
-        CheckInAlarmReceiver.stopAlarmSound();
     }
 
     @Override

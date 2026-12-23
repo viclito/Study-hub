@@ -18,11 +18,13 @@ import {
   getDeviceVolumeStatus,
   openDeviceVolumePanel,
   previewNativeSound,
+  startNativeAlarmAlert,
   VolumeStatus,
 } from '../net/timerNotification';
 import { ZONE_META, ZoneType } from '../world/types';
 
 export const CHECK_IN_OPTIONS: { label: string; minutes: number }[] = [
+  { label: '1 min', minutes: 1 },
   { label: '5 min', minutes: 5 },
   { label: '10 min', minutes: 10 },
   { label: '15 min', minutes: 15 },
@@ -136,6 +138,20 @@ export function playCheckInChime(
     }
     if (mode === 'vibrate') return;
     if (!previewNativeSound(mode, soundId)) {
+      playWebAudioTone(soundId, mode === 'alarm');
+    }
+  } catch {
+    // Ignore audio errors
+  }
+}
+
+export function startCheckInAlert(
+  mode: CheckInAlertMode = 'alarm',
+  soundId: CheckInSoundId = 'focus_pulse',
+): void {
+  if (mode === 'silent') return;
+  try {
+    if (!startNativeAlarmAlert(mode, soundId)) {
       playWebAudioTone(soundId, mode === 'alarm');
     }
   } catch {
@@ -337,7 +353,7 @@ export function CheckInSettingsModal({
             </span>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             {CHECK_IN_OPTIONS.map((opt) => {
               const selected = opt.minutes === intervalMinutes;
               return (
@@ -348,6 +364,7 @@ export function CheckInSettingsModal({
                     refreshVolume();
                   }}
                   style={{
+                    flex: '1 1 76px',
                     border: selected ? '1.5px solid #F5AA08' : '1px solid rgba(44,48,46,0.1)',
                     borderRadius: 999,
                     padding: '9px 8px',

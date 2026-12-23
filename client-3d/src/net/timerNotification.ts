@@ -28,6 +28,7 @@ interface StudyTimerNotificationNative {
   }): Promise<{ scheduled?: boolean }>;
   cancelCheckIn(): Promise<void>;
   previewSound(options: { alertMode: CheckInAlertMode; soundId: CheckInSoundId }): Promise<void>;
+  playAlarmAlert(options: { alertMode: CheckInAlertMode; soundId: CheckInSoundId }): Promise<void>;
   stopAlarmSound(): Promise<void>;
   getVolumeStatus(): Promise<Partial<VolumeStatus>>;
   openVolumePanel(options: { alertMode: CheckInAlertMode }): Promise<void>;
@@ -84,6 +85,12 @@ export function cancelCheckInAlarm(): void {
 export function previewNativeSound(alertMode: CheckInAlertMode, soundId: CheckInSoundId): boolean {
   if (!Capacitor.isNativePlatform()) return false;
   nativeTimer.previewSound({ alertMode, soundId }).catch(() => {});
+  return true;
+}
+
+export function startNativeAlarmAlert(alertMode: CheckInAlertMode, soundId: CheckInSoundId): boolean {
+  if (!Capacitor.isNativePlatform()) return false;
+  nativeTimer.playAlarmAlert({ alertMode, soundId }).catch(() => {});
   return true;
 }
 

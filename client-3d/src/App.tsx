@@ -28,7 +28,7 @@ import {
   DEFAULT_CHECK_IN_MINUTES,
   DEFAULT_SOUND_ID,
   isCheckInEligibleZone,
-  playCheckInChime,
+  startCheckInAlert,
 } from './components/CheckInModal';
 import { DoubtWhiteboardModal } from './components/DoubtWhiteboardModal';
 import {
@@ -153,7 +153,7 @@ const EMPTY_ZONES: Record<ZoneType, number> = {
 const CHECK_IN_INTERVAL_STORAGE_KEY = 'studyhub_checkin_interval_v1';
 const CHECK_IN_ALERT_MODE_STORAGE_KEY = 'studyhub_checkin_alert_mode_v1';
 const CHECK_IN_SOUND_STORAGE_KEY = 'studyhub_checkin_sound_v1';
-const ALLOWED_CHECK_IN_MINUTES = new Set([0, 5, 10, 15, 30, 60]);
+const ALLOWED_CHECK_IN_MINUTES = new Set([0, 1, 5, 10, 15, 30, 60]);
 const ALLOWED_ALERT_MODES = new Set<CheckInAlertMode>(['alarm', 'sound', 'vibrate', 'silent']);
 const ALLOWED_SOUND_IDS = new Set<CheckInSoundId>([
   'gentle_chime',
@@ -673,6 +673,7 @@ export default function App() {
       }
     }
     clearStudyTimerNotification();
+    stopNativeAlarmSound();
     cancelCheckInAlarm();
     stompClientRef.current?.deactivate();
     stompClientRef.current = null;
@@ -972,7 +973,7 @@ export default function App() {
               setCheckInSecondsLeft(0);
               setCheckInPromptOpen(true);
               if (!(bgState && bgState.needsPromptAt > 0)) {
-                playCheckInChime(checkInAlertModeRef.current, checkInSoundIdRef.current);
+                startCheckInAlert(checkInAlertModeRef.current, checkInSoundIdRef.current);
               }
             }
           }
@@ -1051,6 +1052,7 @@ export default function App() {
     if (!isCheckInTracking) {
       setCheckInPromptOpen(false);
       setCheckInSecondsLeft(checkInMinutes * 60);
+      stopNativeAlarmSound();
       cancelCheckInAlarm();
       return;
     }
@@ -1069,9 +1071,10 @@ export default function App() {
         checkInResponseDueAtRef.current = Date.now() + CHECK_IN_RESPONSE_SECONDS * 1000;
         setCheckInRespondSeconds(CHECK_IN_RESPONSE_SECONDS);
         setCheckInPromptOpen(true);
-        playCheckInChime(checkInAlertModeRef.current, checkInSoundIdRef.current);
+        startCheckInAlert(checkInAlertModeRef.current, checkInSoundIdRef.current);
         showWebCheckInNotification(ZONE_META[zone].shortLabel, () => {
           setCheckInPromptOpen(false);
+          stopNativeAlarmSound();
           checkInDueAtRef.current = Date.now() + checkInMinutesRef.current * 60 * 1000;
           setCheckInSecondsLeft(checkInMinutesRef.current * 60);
         });

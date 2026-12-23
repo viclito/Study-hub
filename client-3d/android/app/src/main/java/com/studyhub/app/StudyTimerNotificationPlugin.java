@@ -223,6 +223,25 @@ public class StudyTimerNotificationPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void playAlarmAlert(PluginCall call) {
+        Context context = getContext();
+        if (context != null) {
+            String mode = call.getString("alertMode", "alarm");
+            String soundId = call.getString("soundId", "focus_pulse");
+            boolean isAlarm = "alarm".equals(mode);
+            if (isAlarm || "sound".equals(mode)) {
+                CheckInAlarmReceiver.playSound(context, mode, soundId, isAlarm);
+            }
+            if (isAlarm) {
+                CheckInAlarmReceiver.vibratePattern(context, new long[] { 0, 450, 250, 450, 600 }, true);
+            } else if ("vibrate".equals(mode)) {
+                CheckInAlarmReceiver.vibratePattern(context, new long[] { 0, 260, 120, 260 }, false);
+            }
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
     public void stopAlarmSound(PluginCall call) {
         CheckInAlarmReceiver.stopAlarmSound();
         call.resolve();

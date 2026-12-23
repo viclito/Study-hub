@@ -34,6 +34,7 @@ public class CheckInAlarmReceiver extends BroadcastReceiver {
     public static final int CHECKIN_NOTIFICATION_ID = 7402;
 
     private static MediaPlayer activePlayer;
+    private static Vibrator activeVibrator;
     private static final Handler stopHandler = new Handler(Looper.getMainLooper());
     private static final Runnable stopRunnable = CheckInAlarmReceiver::stopAlarmSound;
 
@@ -124,7 +125,7 @@ public class CheckInAlarmReceiver extends BroadcastReceiver {
             mp.start();
             activePlayer = mp;
             stopHandler.removeCallbacks(stopRunnable);
-            stopHandler.postDelayed(stopRunnable, loop ? 25000L : 5000L);
+            stopHandler.postDelayed(stopRunnable, loop ? 60000L : 5000L);
         } catch (Exception ignored) {
             // Fallback silently if audio device unavailable
         }
@@ -140,16 +141,25 @@ public class CheckInAlarmReceiver extends BroadcastReceiver {
             }
             activePlayer = null;
         }
+        if (activeVibrator != null) {
+            try {
+                activeVibrator.cancel();
+            } catch (Exception ignored) {
+            }
+            activeVibrator = null;
+        }
     }
 
-    private static void vibratePattern(Context context, long[] pattern) {
+    public static void vibratePattern(Context context, long[] pattern, boolean repeat) {
         try {
             Vibrator v = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
             if (v == null || !v.hasVibrator()) return;
+            activeVibrator = v;
+            int repeatIndex = repeat ? 0 : -1;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                v.vibrate(VibrationEffect.createWaveform(pattern, -1));
+                v.vibrate(VibrationEffect.createWaveform(pattern, repeatIndex));
             } else {
-                v.vibrate(pattern, -1);
+                v.vibrate(pattern, repeatIndex);
             }
         } catch (Exception ignored) {
         }
@@ -211,12 +221,12 @@ public class CheckInAlarmReceiver extends BroadcastReceiver {
                 .putLong("needsPromptAt", System.currentTimeMillis())
                 .apply();
 
-        // Play real repeating alarm sound on the Alarm stream right away (even if Ringer is low/vibrate)
+        // Play real repeating alarm sound + continuous vibration for the full 60s
         if ("alarm".equals(alertMode)) {
             playSound(context, "alarm", soundId, true);
-            vibratePattern(context, new long[] { 0, 400, 180, 400, 180, 400 });
+            vibratePattern(context, new long[] { 0, 450, 250, 450, 600 }, true);
         } else if ("vibrate".equals(alertMode)) {
-            vibratePattern(context, new long[] { 0, 260, 120, 260 });
+            vibratePattern(context, new long[] { 0, 260, 120, 260 }, false);
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -257,7 +267,9 @@ public class CheckInAlarmReceiver extends BroadcastReceiver {
                         .setColor(0xFFF5AA08)
                         .setContentTitle("Still in " + zoneLabel + "?")
                         .setContentText("Tap Yes to keep your study timer running")
-                        .setAutoCancel(true)
+                        .setOngoing("alarm".equals(alertMode))
+                        .setAutoCancel(!"alarm".equals(alertMode))
+                        .setTimeoutAfter(60000L)
                         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                         .setCategory(
                                 "alarm".equals(alertMode)
