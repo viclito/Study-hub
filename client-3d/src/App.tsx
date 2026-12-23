@@ -1134,78 +1134,44 @@ export default function App() {
           </button>
 
           {showHudDetails && (
-            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 6 }}>
-              <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 6 }}>
-                {meta.label} · {seatedSpot ? 'Seated' : meta.voiceAllowed ? 'Voice room' : 'Quiet'} ·{' '}
-                {livePeers.length + crowdPeers + 1}/{activeHall.maxCapacity}
-                {stompStatus === 'live' ? ' · Live' : stompStatus === 'connecting' ? ' · Connecting' : ''}
-              </div>
-              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                {(() => {
-                  const counts: Record<string, number> = {};
-                  const totals: Record<string, number> = {};
-                  halls.forEach((x) => {
-                    const k = x.name.trim().toLowerCase();
-                    totals[k] = (totals[k] ?? 0) + 1;
-                  });
-                  return halls.map((h) => {
-                    const k = h.name.trim().toLowerCase();
-                    const selected = h.id === activeHall.id;
-                    counts[k] = (counts[k] ?? 0) + 1;
-                    const label = (totals[k] ?? 0) > 1 ? `${h.name} #${counts[k]}` : h.name;
-                    return (
-                      <button
-                        key={h.id}
-                        onClick={() => setActiveHallId(h.id)}
-                        style={{
-                          border: `1px solid ${selected ? '#7a4f7d' : 'var(--border)'}`,
-                          background: selected ? '#7a4f7d' : '#fff',
-                          color: selected ? '#fff' : 'var(--ink)',
-                          borderRadius: 6,
-                          padding: '2px 7px',
-                          fontSize: 10.5,
-                          fontWeight: 700,
-                        }}
-                      >
-                        {label} ({h.assignedStudents})
-                      </button>
-                    );
-                  });
-                })()}
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                onClick={() => {
+                  setShowHudDetails(false);
+                  setSeatedSpot(null);
+                  setActiveMeetingId(null);
+                  setWalkGoal(null);
+                  setIdleInRoomSeconds(0);
+                  setEnteredLobby(false);
+                }}
+                style={{
+                  border: '1px solid var(--slate)',
+                  background: 'var(--slate)',
+                  color: '#fff',
+                  borderRadius: 8,
+                  padding: '5px 10px',
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                }}
+              >
+                Lobbies
+              </button>
+              {authSession && (
                 <button
-                  onClick={() => {
-                    setShowHudDetails(false);
-                    setEnteredLobby(false);
-                  }}
+                  onClick={handleGoogleSignOut}
                   style={{
-                    border: '1px solid var(--slate)',
-                    background: 'var(--slate)',
-                    color: '#fff',
-                    borderRadius: 6,
-                    padding: '2px 8px',
-                    fontSize: 10.5,
+                    border: '1px solid var(--danger)',
+                    background: 'rgba(196,78,72,0.1)',
+                    color: 'var(--danger)',
+                    borderRadius: 8,
+                    padding: '5px 10px',
+                    fontSize: 11.5,
                     fontWeight: 700,
                   }}
                 >
-                  Lobbies
+                  Sign out
                 </button>
-                {authSession && (
-                  <button
-                    onClick={handleGoogleSignOut}
-                    style={{
-                      border: '1px solid var(--danger)',
-                      background: 'rgba(196,78,72,0.1)',
-                      color: 'var(--danger)',
-                      borderRadius: 6,
-                      padding: '2px 8px',
-                      fontSize: 10.5,
-                      fontWeight: 700,
-                    }}
-                  >
-                    Sign out
-                  </button>
-                )}
-              </div>
+              )}
             </div>
           )}
         </div>
