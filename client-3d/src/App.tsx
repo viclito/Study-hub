@@ -94,6 +94,7 @@ const INITIAL_HALLS: HallSettings[] = [
 ];
 
 const INITIAL_ROOM_GROUPS: RoomGroupSession[] = [];
+const ENTERED_LOBBY_STORAGE_KEY = 'studyhub_entered_lobby_v1';
 
 export default function App() {
   const joystickRef = useRef({ x: 0, y: 0 });
@@ -281,8 +282,26 @@ export default function App() {
   const [helperPoints, setHelperPoints] = useState(0);
   const [backendUp, setBackendUp] = useState<boolean | null>(null);
   const [stompStatus, setStompStatus] = useState<'connecting' | 'live' | 'offline'>('offline');
-  const [authSession, setAuthSession] = useState<AuthSession | null>(null);
-  const [enteredLobby, setEnteredLobby] = useState(false);
+  const [authSession, setAuthSession] = useState<AuthSession | null>(() => loadSavedAuthSession());
+  const [enteredLobby, setEnteredLobby] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(ENTERED_LOBBY_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      if (enteredLobby) {
+        window.localStorage.setItem(ENTERED_LOBBY_STORAGE_KEY, '1');
+      } else {
+        window.localStorage.removeItem(ENTERED_LOBBY_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [enteredLobby]);
   const [livePeers, setLivePeers] = useState<LivePeerState[]>([]);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -319,8 +338,17 @@ export default function App() {
       try {
         const remoteHalls = await fetchActiveHalls(session.accessToken);
         if (!isCancelled() && remoteHalls.length > 0) {
-          setHalls(remoteHalls.slice(0, MAX_ATMOSPHERES_PER_STAFF));
-          setActiveHallId(remoteHalls[0].id);
+          const cappedRemote = remoteHalls.slice(0, MAX_ATMOSPHERES_PER_STAFF);
+          setHalls((prev) => {
+            const remoteIds = new Set(cappedRemote.map((h) => h.id));
+            const localCustom = prev.filter((h) => !remoteIds.has(h.id) && h.id.startsWith('lobby-'));
+            return [...localCustom, ...cappedRemote];
+          });
+          setActiveHallId((prevId) => {
+            if (prevId && cappedRemote.some((h) => h.id === prevId)) return prevId;
+            if (prevId && prevId.startsWith('lobby-')) return prevId;
+            return cappedRemote[0].id;
+          });
         }
       } catch {
         // Keep initial local classrooms if DB has none yet
@@ -409,6 +437,11 @@ export default function App() {
     await signOutGoogleNative();
     setAuthSession(null);
     setEnteredLobby(false);
+    try {
+      window.localStorage.removeItem(ENTERED_LOBBY_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
     setLivePeers([]);
     livePeersMapRef.current.clear();
     setStompStatus('offline');
