@@ -73,6 +73,12 @@ import {
 } from './net/studyHubNet';
 import { signInWithGoogleNative, signOutGoogleNative } from './net/googleAuth';
 import {
+  cloudPayloadToPlan,
+  fetchCloudPreferences,
+  planToCloudPayload,
+  saveCloudPreferences,
+} from './net/prefsSync';
+import {
   deleteExamResultApi,
   fetchCloudStats,
   mergeDailyHistory,
@@ -647,6 +653,40 @@ export default function App() {
         } catch {
           // Offline or backend upgrading — keep local cache intact
         }
+
+        // Sync alarm preferences & daily study plan from PostgreSQL (survives uninstall & device switch!)
+        try {
+          const prefs = await fetchCloudPreferences(session.accessToken);
+          if (!isCancelled()) {
+            if (typeof prefs.checkInMinutes === 'number' && ALLOWED_CHECK_IN_MINUTES.has(prefs.checkInMinutes)) {
+              setCheckInMinutes(prefs.checkInMinutes);
+            }
+            if (prefs.checkInAlertMode && ALLOWED_ALERT_MODES.has(prefs.checkInAlertMode)) {
+              setCheckInAlertMode(prefs.checkInAlertMode);
+            }
+            if (prefs.checkInSoundId && ALLOWED_SOUND_IDS.has(prefs.checkInSoundId)) {
+              setCheckInSoundId(prefs.checkInSoundId);
+            }
+            const cloudPlan = cloudPayloadToPlan(prefs);
+            if (cloudPlan) {
+              try {
+                window.localStorage.setItem('studyhub_daily_plan_v1', JSON.stringify(cloudPlan));
+              } catch {
+                // Ignore storage errors
+              }
+              const today = new Date().toISOString().slice(0, 10);
+              if (cloudPlan.date === today) {
+                setDailyPlan(cloudPlan);
+                setPlanDoneToday(true);
+              } else {
+                setDailyPlan(null);
+                setPlanDoneToday(false);
+              }
+            }
+          }
+        } catch {
+          // Keep local alarm & plan settings if offline
+        }
       }
 
       if (isCancelled()) return null;
@@ -753,6 +793,8 @@ export default function App() {
     setBreakSeconds(0);
     setZoneSeconds({ ...EMPTY_ZONES });
     setExamResults([]);
+    setDailyPlan(null);
+    setPlanDoneToday(false);
     setIsSessionActive(false);
     setSeatedSpot(null);
     try {
@@ -760,6 +802,7 @@ export default function App() {
       window.localStorage.removeItem('studyhub_daily_timer_v1');
       window.localStorage.removeItem('studyhub_daily_history_v1');
       window.localStorage.removeItem('studyhub_exam_results_v1');
+      window.localStorage.removeItem('studyhub_daily_plan_v1');
       window.localStorage.removeItem(STATS_OWNER_STORAGE_KEY);
     } catch {
       // Ignore
@@ -1212,18 +1255,27 @@ export default function App() {
     } else {
       requestWebNotificationPermission();
     }
-  }, []);
+    if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+      saveCloudPreferences(authSession.accessToken, { checkInMinutes: minutes }).catch(() => {});
+    }
+  }, [authSession?.accessToken, authSession?.user.email]);
 
   const handleSelectCheckInAlertMode = useCallback((mode: CheckInAlertMode) => {
     setCheckInAlertMode(mode);
     if (mode !== 'silent') {
       requestWebNotificationPermission();
     }
-  }, []);
+    if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+      saveCloudPreferences(authSession.accessToken, { checkInAlertMode: mode }).catch(() => {});
+    }
+  }, [authSession?.accessToken, authSession?.user.email]);
 
   const handleSelectCheckInSound = useCallback((sound: CheckInSoundId) => {
     setCheckInSoundId(sound);
-  }, []);
+    if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+      saveCloudPreferences(authSession.accessToken, { checkInSoundId: sound }).catch(() => {});
+    }
+  }, [authSession?.accessToken, authSession?.user.email]);
 
   // Unified single source of truth for exclusive seat occupancy across crowd bots,
   // live STOMP peers, and Co-Study group members.
@@ -1746,6 +1798,9 @@ export default function App() {
         onSave={(saved) => {
           setDailyPlan(saved);
           setPlanDoneToday(true);
+          if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+            saveCloudPreferences(authSession.accessToken, planToCloudPayload(saved)).catch(() => {});
+          }
           const wakeText =
             saved.wakeMode === 'off'
               ? 'Morning alarm off'
@@ -1756,14 +1811,18 @@ export default function App() {
         }}
         onSkip={() => {
           const last = dailyPlan ?? loadDailyPlan();
-          saveDailyPlan({
+          const saved = saveDailyPlan({
             startTime: last?.startTime ?? '06:00',
             goalHours: last?.goalHours ?? 6,
             wakeMode: last?.wakeMode ?? 'alarm',
             busyBlocks: last?.busyBlocks ?? [],
             skipped: true,
           });
+          setDailyPlan(saved);
           setPlanDoneToday(true);
+          if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+            saveCloudPreferences(authSession.accessToken, planToCloudPayload(saved)).catch(() => {});
+          }
         }}
       />
     );
@@ -2725,6 +2784,9 @@ export default function App() {
           onSave={(saved) => {
             setDailyPlan(saved);
             setModal(null);
+            if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+              saveCloudPreferences(authSession.accessToken, planToCloudPayload(saved)).catch(() => {});
+            }
             const wakeText =
               saved.wakeMode === 'off'
                 ? 'Morning alarm off'
@@ -2735,14 +2797,18 @@ export default function App() {
           }}
           onSkip={() => {
             const last = dailyPlan ?? loadDailyPlan();
-            saveDailyPlan({
+            const saved = saveDailyPlan({
               startTime: last?.startTime ?? '06:00',
               goalHours: last?.goalHours ?? 6,
               wakeMode: last?.wakeMode ?? 'alarm',
               busyBlocks: last?.busyBlocks ?? [],
               skipped: true,
             });
+            setDailyPlan(saved);
             setModal(null);
+            if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+              saveCloudPreferences(authSession.accessToken, planToCloudPayload(saved)).catch(() => {});
+            }
           }}
         />
       )}
