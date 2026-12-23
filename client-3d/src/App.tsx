@@ -309,7 +309,8 @@ export default function App() {
   const [examResults, setExamResults] = useState<ExamResultRecord[]>(() => loadExamResults());
   const [examPromptDuration, setExamPromptDuration] = useState<number | null>(null);
   const prevZoneRef = useRef<ZoneType>(zone);
-  const examEnteredAtRef = useRef<number | null>(null);
+  const examSeatedAtRef = useRef<number | null>(null);
+  const examSeatedSecondsRef = useRef<number>(0);
   const checkInDueAtRef = useRef<number>(Date.now() + DEFAULT_CHECK_IN_MINUTES * 60 * 1000);
   const checkInResponseDueAtRef = useRef<number>(Date.now() + CHECK_IN_RESPONSE_SECONDS * 1000);
   const checkInMinutesRef = useRef(checkInMinutes);
@@ -892,22 +893,45 @@ export default function App() {
     setIdleInRoomSeconds(0);
   }, [zone, seatedSpot]);
 
-  // Prompt user to log exam name & marks whenever exiting Exam Hall
+  // Track exact time seated inside Exam Hall (accumulates across stand-up / re-sit in same visit)
+  useEffect(() => {
+    if (!enteredLobby || !authSession) {
+      examSeatedAtRef.current = null;
+      examSeatedSecondsRef.current = 0;
+      return;
+    }
+    const isSeatedInExam = seatedSpot?.zone === 'EXAM_HALL';
+    if (isSeatedInExam && examSeatedAtRef.current === null) {
+      examSeatedAtRef.current = Date.now();
+    } else if (!isSeatedInExam && examSeatedAtRef.current !== null) {
+      examSeatedSecondsRef.current += Math.max(
+        0,
+        Math.round((Date.now() - examSeatedAtRef.current) / 1000),
+      );
+      examSeatedAtRef.current = null;
+    }
+  }, [seatedSpot, enteredLobby, authSession]);
+
+  // Prompt user to log exam name, marks & editable seated time whenever exiting Exam Hall
   useEffect(() => {
     const prev = prevZoneRef.current;
     prevZoneRef.current = zone;
     if (!enteredLobby || !authSession) {
-      examEnteredAtRef.current = null;
+      examSeatedAtRef.current = null;
+      examSeatedSecondsRef.current = 0;
       return;
     }
-    if (zone === 'EXAM_HALL' && prev !== 'EXAM_HALL') {
-      examEnteredAtRef.current = Date.now();
-    } else if (prev === 'EXAM_HALL' && zone !== 'EXAM_HALL') {
-      const durationSec = examEnteredAtRef.current
-        ? Math.max(0, Math.round((Date.now() - examEnteredAtRef.current) / 1000))
-        : 0;
-      examEnteredAtRef.current = null;
-      setExamPromptDuration(durationSec);
+    if (prev === 'EXAM_HALL' && zone !== 'EXAM_HALL') {
+      if (examSeatedAtRef.current !== null) {
+        examSeatedSecondsRef.current += Math.max(
+          0,
+          Math.round((Date.now() - examSeatedAtRef.current) / 1000),
+        );
+        examSeatedAtRef.current = null;
+      }
+      const totalSeatedSec = examSeatedSecondsRef.current;
+      examSeatedSecondsRef.current = 0;
+      setExamPromptDuration(totalSeatedSec);
     }
   }, [zone, enteredLobby, authSession]);
 

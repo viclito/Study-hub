@@ -66,9 +66,13 @@ export function ExamResultModal({
   onSave,
   onSkip,
 }: ExamResultModalProps) {
+  const initialSec = Math.max(0, Math.round(durationSeconds));
   const [examName, setExamName] = useState('');
   const [marks, setMarks] = useState('');
   const [total, setTotal] = useState('100');
+  const [hours, setHours] = useState(String(Math.floor(initialSec / 3600)));
+  const [minutes, setMinutes] = useState(String(Math.floor((initialSec % 3600) / 60)));
+  const [seconds, setSeconds] = useState(String(initialSec % 60));
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -76,6 +80,10 @@ export function ExamResultModal({
     const trimmed = examName.trim();
     const obtained = Number(marks);
     const max = Number(total);
+    const h = Math.max(0, Math.floor(Number(hours) || 0));
+    const m = Math.max(0, Math.floor(Number(minutes) || 0));
+    const s = Math.max(0, Math.floor(Number(seconds) || 0));
+    const finalDuration = h * 3600 + m * 60 + s;
     if (!trimmed) {
       setError('Enter exam name');
       return;
@@ -96,16 +104,8 @@ export function ExamResultModal({
       examName: trimmed,
       marksObtained: obtained,
       totalMarks: max,
-      durationSeconds,
+      durationSeconds: finalDuration,
     });
-  };
-
-  const formatDuration = (sec: number) => {
-    if (sec < 60) return `${sec}s`;
-    const h = Math.floor(sec / 3600);
-    const m = Math.floor((sec % 3600) / 60);
-    if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
-    return `${m}m`;
   };
 
   const suggestions = [
@@ -163,11 +163,6 @@ export function ExamResultModal({
             <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#1E211F' }}>
               Log Exam Score
             </h3>
-            {durationSeconds > 0 && (
-              <span style={{ fontSize: 11.5, fontWeight: 600, color: '#6B6E6B' }}>
-                Time: {formatDuration(durationSeconds)}
-              </span>
-            )}
           </div>
           <button
             type="button"
@@ -311,6 +306,66 @@ export function ExamResultModal({
                   fontVariantNumeric: 'tabular-nums',
                 }}
               />
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <label style={{ fontSize: 12, fontWeight: 700, color: '#575B54' }}>
+                Time taken
+              </label>
+              {initialSec > 0 && (
+                <span style={{ fontSize: 10.5, fontWeight: 700, color: '#4E7C57' }}>
+                  Auto from seat
+                </span>
+              )}
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+              {[
+                { label: 'hr', value: hours, onChange: setHours, max: 24 },
+                { label: 'min', value: minutes, onChange: setMinutes, max: 59 },
+                { label: 'sec', value: seconds, onChange: setSeconds, max: 59 },
+              ].map((field) => (
+                <div
+                  key={field.label}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    background: '#F8F7F2',
+                    border: '1.5px solid rgba(44,48,46,0.1)',
+                    borderRadius: 999,
+                    padding: '7px 10px',
+                  }}
+                >
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    max={field.max}
+                    value={field.value}
+                    onChange={(e) => {
+                      field.onChange(e.target.value);
+                      if (error) setError(null);
+                    }}
+                    style={{
+                      width: '100%',
+                      border: 'none',
+                      background: 'transparent',
+                      fontSize: 13.5,
+                      fontWeight: 700,
+                      color: '#1E211F',
+                      outline: 'none',
+                      textAlign: 'center',
+                      fontVariantNumeric: 'tabular-nums',
+                      padding: 0,
+                    }}
+                  />
+                  <span style={{ fontSize: 11, fontWeight: 700, color: '#7A7D77', flexShrink: 0 }}>
+                    {field.label}
+                  </span>
+                </div>
+              ))}
             </div>
           </div>
 
