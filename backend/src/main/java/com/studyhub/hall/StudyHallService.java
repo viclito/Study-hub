@@ -14,7 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class StudyHallService {
 
-    public static final int MAX_ACTIVE_HALLS_PER_STAFF = 3;
+    public static final int MAX_ACTIVE_HALLS_PER_STAFF = 1;
     public static final int MIN_CAPACITY = 5;
     public static final int MAX_CAPACITY = 500;
 
@@ -94,8 +94,7 @@ public class StudyHallService {
         if (activeCount >= MAX_ACTIVE_HALLS_PER_STAFF) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
-                    "Each staff member can manage up to " + MAX_ACTIVE_HALLS_PER_STAFF
-                            + " active study atmospheres at a time. Archive one to create another."
+                    "Each lecturer can create and manage only 1 active lobby at a time."
             );
         }
 
@@ -144,6 +143,7 @@ public class StudyHallService {
         requireStaff(actorId);
         StudyHallEntity hall = hallRepository.findById(hallId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Hall not found"));
+        requireOwner(actorId, hall);
 
         if (name != null && !name.isBlank()) hall.setName(name.trim());
         if (subjectTag != null && !subjectTag.isBlank()) hall.setSubjectTag(subjectTag.trim());
@@ -168,10 +168,20 @@ public class StudyHallService {
         requireStaff(actorId);
         StudyHallEntity hall = hallRepository.findById(hallId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Hall not found"));
+        requireOwner(actorId, hall);
         hall.setStatus("ARCHIVED");
         HallDto dto = HallDto.from(hallRepository.save(hall));
         messagingTemplate.convertAndSend("/topic/halls", dto);
         return dto;
+    }
+
+    private void requireOwner(UUID actorId, StudyHallEntity hall) {
+        if (!actorId.equals(hall.getCreatedBy())) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Lecturers can only access or modify the lobby they created."
+            );
+        }
     }
 
     private UserEntity requireStaff(UUID userId) {

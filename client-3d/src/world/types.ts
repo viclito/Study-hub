@@ -10,7 +10,7 @@ export type ZoneType =
 
 export type UserRole = 'STUDENT' | 'STAFF';
 
-export const MAX_ATMOSPHERES_PER_STAFF = 3;
+export const MAX_ATMOSPHERES_PER_STAFF = 1;
 
 export interface HallSettings {
   id: string;

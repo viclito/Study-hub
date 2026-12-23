@@ -294,7 +294,7 @@ export default function App() {
 
   const [showJoystick, setShowJoystick] = useState(true);
   const [showHudDetails, setShowHudDetails] = useState(false);
-  const [role, setRole] = useState<UserRole>('STAFF');
+  const [role, setRole] = useState<UserRole>(() => loadSavedAuthSession()?.user.role ?? 'STUDENT');
   const [halls, setHalls] = useState<HallSettings[]>(() => {
     try {
       const raw = window.localStorage.getItem('studyhub_lobbies_v1');
@@ -537,6 +537,7 @@ export default function App() {
   const connectWithSession = useCallback(
     async (session: AuthSession, isCancelled: () => boolean): Promise<Client | null> => {
       setAuthSession(session);
+      setRole(session.user.role ?? 'STUDENT');
       setBackendUp(true);
       setAuthError(null);
       if (session.user.displayName && !session.user.email.endsWith('@studyhub.local')) {
@@ -746,6 +747,7 @@ export default function App() {
     clearAuthSession();
     await signOutGoogleNative();
     setAuthSession(null);
+    setRole('STUDENT');
     setEnteredLobby(false);
     setFocusSeconds(0);
     setBreakSeconds(0);
@@ -1263,8 +1265,15 @@ export default function App() {
       setModal(activeMeetingId ? 'meeting-board' : 'meeting-access');
     }
     if (seat.zone === 'CO_STUDY') setModal('costudy-access');
-    if (seat.zone === 'LECTURER_ROOM') setModal('lecturer');
-  }, [activeMeetingId, occupiedSeatIds, seatedSpot?.seatId, showToast]);
+    if (seat.zone === 'LECTURER_ROOM') {
+      if (role !== 'STAFF') {
+        setSeatedSpot(null);
+        showToast('Lecturers only — students cannot access this room.');
+        return;
+      }
+      setModal('lecturer');
+    }
+  }, [activeMeetingId, occupiedSeatIds, seatedSpot?.seatId, showToast, role]);
 
   // Finds the first open seat in a zone — or dynamically spawns an N+1th overflow seat if full!
   const findOrCreateSeatInZone = useCallback((z: ZoneType): SeatSpot => {
@@ -1430,6 +1439,10 @@ export default function App() {
   const walkToZone = (z: ZoneType) => {
     setSeatedSpot(null);
     setIdleInRoomSeconds(0);
+    if (z === 'LECTURER_ROOM' && role !== 'STAFF') {
+      showToast('Lecturers only — students cannot access this room.');
+      return;
+    }
     if (z === 'MEETING_ROOM') {
       if (!activeMeetingId) {
         // Outsiders stop right outside the private Meeting Room doorway before prompting Create / Join by Code!
@@ -1491,14 +1504,27 @@ export default function App() {
     }
   };
 
+  const isHallOwnedByMe = (h: HallSettings) => {
+    const uid = authSession?.user.id ?? '';
+    const uname = (avatarConfig.displayName || authSession?.user.displayName || '').trim().toLowerCase();
+    return Boolean(
+      (uid && h.createdBy === uid) ||
+        (uname && h.createdBy.trim().toLowerCase() === uname),
+    );
+  };
+
   const handleCreateHall = (
     name: string,
     subjectTag: string,
     assignedStudents: number,
     maxCapacity: number,
   ) => {
-    if (role !== 'STAFF' || halls.length >= MAX_ATMOSPHERES_PER_STAFF) return;
-    const cap = Math.max(5, Math.min(500, maxCapacity));
+    if (role !== 'STAFF') return;
+    if (halls.some((h) => isHallOwnedByMe(h))) {
+      showToast('Each lecturer can only create and manage 1 lobby.');
+      return;
+    }
+    const cap = Math.max(5, Math.min(50, maxCapacity));
     const assigned = Math.max(0, Math.min(cap, assignedStudents));
     if (authSession?.accessToken) {
       createHallApi(authSession.accessToken, {
@@ -1518,7 +1544,7 @@ export default function App() {
       id: `hall-${Date.now()}`,
       name,
       subjectTag,
-      createdBy: avatarConfig.displayName || 'Faculty Staff',
+      createdBy: authSession?.user.id || avatarConfig.displayName || 'Faculty Staff',
       assignedStudents: assigned,
       maxCapacity: cap,
       examMode: false,
@@ -1531,7 +1557,12 @@ export default function App() {
   };
 
   const handleArchiveHall = (id: string) => {
-    if (role !== 'STAFF' || halls.length <= 1) return;
+    if (role !== 'STAFF') return;
+    const target = halls.find((h) => h.id === id);
+    if (!target || !isHallOwnedByMe(target)) {
+      showToast('You can only delete the lobby you created.');
+      return;
+    }
     if (authSession?.accessToken && /^[0-9a-f-]{36}$/i.test(id)) {
       archiveHallApi(authSession.accessToken, id).catch(() => {});
     }
@@ -1542,26 +1573,12 @@ export default function App() {
     });
   };
 
-  const handleApplyHallPreset = (preset: '70_MIXED' | '480_SAME') => {
-    if (role !== 'STAFF') return;
-    const author = avatarConfig.displayName || 'Faculty Staff';
-    const next: HallSettings[] =
-      preset === '70_MIXED'
-        ? [
-            { id: `hall-b-${Date.now()}`, name: 'Banking', subjectTag: 'Banking', createdBy: author, assignedStudents: 30, maxCapacity: 30, examMode: false, announcement: '', allowStudentGroups: true, voiceEnabled: true },
-            { id: `hall-s-${Date.now() + 1}`, name: 'SSC', subjectTag: 'SSC', createdBy: author, assignedStudents: 20, maxCapacity: 20, examMode: false, announcement: '', allowStudentGroups: true, voiceEnabled: true },
-            { id: `hall-r-${Date.now() + 2}`, name: 'Railways', subjectTag: 'Railways', createdBy: author, assignedStudents: 20, maxCapacity: 20, examMode: false, announcement: '', allowStudentGroups: true, voiceEnabled: true },
-          ]
-        : [
-            { id: `hall-b1-${Date.now()}`, name: 'Banking', subjectTag: 'Banking', createdBy: author, assignedStudents: 160, maxCapacity: 160, examMode: false, announcement: '', allowStudentGroups: true, voiceEnabled: true },
-            { id: `hall-b2-${Date.now() + 1}`, name: 'Banking', subjectTag: 'Banking', createdBy: author, assignedStudents: 160, maxCapacity: 160, examMode: false, announcement: '', allowStudentGroups: true, voiceEnabled: true },
-            { id: `hall-b3-${Date.now() + 2}`, name: 'Banking', subjectTag: 'Banking', createdBy: author, assignedStudents: 160, maxCapacity: 160, examMode: false, announcement: '', allowStudentGroups: true, voiceEnabled: true },
-          ];
-    setHalls(next);
-    setActiveHallId(next[0].id);
-  };
-
   const handleUpdateHall = (id: string, patch: Partial<HallSettings>) => {
+    const target = halls.find((h) => h.id === id);
+    if (role !== 'STAFF' || !target || !isHallOwnedByMe(target)) {
+      showToast('You can only edit the lobby you created.');
+      return;
+    }
     setHalls((prev) => prev.map((h) => (h.id === id ? { ...h, ...patch } : h)));
     if (authSession?.accessToken && /^[0-9a-f-]{36}$/i.test(id)) {
       updateHallApi(authSession.accessToken, id, patch).catch(() => {});
@@ -1765,6 +1782,8 @@ export default function App() {
         overflowSeats={overflowSeats}
         occupiedSeatIds={occupiedSeatIds}
         livePeers={livePeers}
+        userRole={role}
+        onLecturerDenied={() => showToast('Lecturers only — students cannot enter this room.')}
         onPlayerMove={handlePlayerMove}
         onAutoSitArrive={sitAt}
         onActivity={handleActivity}
@@ -2146,7 +2165,7 @@ export default function App() {
               width: 'min(420px, 94vw)',
             }}
           >
-            {ROOM_ORDER.map((z) => {
+            {ROOM_ORDER.filter((z) => z !== 'LECTURER_ROOM' || role === 'STAFF').map((z) => {
               const active = zone === z;
               return (
                 <button
@@ -2775,16 +2794,18 @@ export default function App() {
         />
       )}
 
-      {modal === 'lecturer' && (
+      {modal === 'lecturer' && role === 'STAFF' && (
         <LecturerControlModal
           role={role}
-          onChangeRole={setRole}
+          currentUserId={authSession?.user.id ?? ''}
+          currentUserName={avatarConfig.displayName || authSession?.user.displayName || ''}
           halls={halls}
-          activeHallId={activeHall.id}
-          onSelectHall={setActiveHallId}
+          onSelectHall={(id) => {
+            setActiveHallId(id);
+            setModal(null);
+          }}
           onCreateHall={handleCreateHall}
           onArchiveHall={handleArchiveHall}
-          onApplyPreset={handleApplyHallPreset}
           onUpdateHall={handleUpdateHall}
           onCreateOfficialRoom={handleCreateOfficialRoom}
           sessions={roomGroups}

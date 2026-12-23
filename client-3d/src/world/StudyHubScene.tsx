@@ -16,7 +16,7 @@ import {
   createStoneTileTexture,
   createStripedRugTexture,
 } from './textures';
-import { AvatarConfig, DEFAULT_AVATAR, detectZone, RoomGroupSession, SeatSpot, ZONE_META, ZoneType } from './types';
+import { AvatarConfig, DEFAULT_AVATAR, detectZone, RoomGroupSession, SeatSpot, UserRole, ZONE_META, ZoneType } from './types';
 
 export interface WalkGoalTarget {
   x: number;
@@ -36,6 +36,8 @@ interface StudyHubSceneProps {
   overflowSeats: OverflowSeatDef[];
   occupiedSeatIds: Set<string>;
   livePeers: LivePeerState[];
+  userRole?: UserRole;
+  onLecturerDenied?: () => void;
   onPlayerMove?: (state: {
     x: number;
     z: number;
@@ -237,6 +239,8 @@ function PlayerRig({
   overflowSeats,
   occupiedSeatIds,
   hasActiveMeeting,
+  allowLecturerRoom,
+  onLecturerDenied,
   onPlayerMove,
   onAutoSitArrive,
   onActivity,
@@ -254,6 +258,8 @@ function PlayerRig({
   overflowSeats: OverflowSeatDef[];
   occupiedSeatIds: Set<string>;
   hasActiveMeeting: boolean;
+  allowLecturerRoom: boolean;
+  onLecturerDenied?: () => void;
   onPlayerMove?: StudyHubSceneProps['onPlayerMove'];
   onAutoSitArrive?: (seat: SeatSpot) => void;
   onActivity?: () => void;
@@ -503,6 +509,18 @@ function PlayerRig({
           moving = true;
         }
       }
+    }
+
+    // Lecturer Room hard gate: students can NEVER enter Lecturer & Staff Room
+    if (
+      !allowLecturerRoom &&
+      pos.current.x >= -4.2 &&
+      pos.current.x <= 4.2 &&
+      pos.current.z <= -10.3
+    ) {
+      pos.current.z = -10.1;
+      pathRef.current = [];
+      onLecturerDenied?.();
     }
 
     // Private Meeting Room doorway gate: block & prompt BEFORE stepping through the door!
@@ -993,7 +1011,10 @@ export function StudyHubScene(props: StudyHubSceneProps) {
 
       {/* Seat availability markers placed directly on actual 3D chair seats (hide private Meeting Room & dynamic Co-Study seats) */}
       {SEATS.filter(
-        (seat) => seat.zone !== 'CO_STUDY' && (seat.zone !== 'MEETING_ROOM' || activeMeeting !== null),
+        (seat) =>
+          seat.zone !== 'CO_STUDY' &&
+          (seat.zone !== 'MEETING_ROOM' || activeMeeting !== null) &&
+          (seat.zone !== 'LECTURER_ROOM' || props.userRole === 'STAFF'),
       ).map((seat) => {
         const isWaitingDoubt = props.waitingBoothIds.has(seat.seatId);
         const isOccupied = props.occupiedSeatIds.has(seat.seatId);
@@ -1152,6 +1173,8 @@ export function StudyHubScene(props: StudyHubSceneProps) {
         overflowSeats={props.overflowSeats}
         occupiedSeatIds={props.occupiedSeatIds}
         hasActiveMeeting={activeMeeting !== null}
+        allowLecturerRoom={props.userRole === 'STAFF'}
+        onLecturerDenied={props.onLecturerDenied}
         onPlayerMove={props.onPlayerMove}
         onAutoSitArrive={props.onAutoSitArrive}
         onActivity={props.onActivity}

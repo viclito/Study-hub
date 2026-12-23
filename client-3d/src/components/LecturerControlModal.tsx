@@ -2,744 +2,567 @@ import { useEffect, useState } from 'react';
 import {
   Bell,
   GraduationCap,
-  Layers,
   Lock,
   Mic,
   Plus,
-  ShieldCheck,
   Trash2,
   Users,
   VolumeX,
   X,
 } from 'lucide-react';
-import {
-  HallSettings,
-  MAX_ATMOSPHERES_PER_STAFF,
-  RoomGroupSession,
-  UserRole,
-} from '../world/types';
+import { isLobbyNameTaken, suggestAlternativeLobbyNames } from '../world/lobbyNameHelper';
+import { HallSettings, RoomGroupSession, UserRole } from '../world/types';
 
 interface LecturerControlModalProps {
   role: UserRole;
-  onChangeRole: (role: UserRole) => void;
+  currentUserId: string;
+  currentUserName: string;
   halls: HallSettings[];
-  activeHallId: string;
   onSelectHall: (id: string) => void;
   onCreateHall: (name: string, subjectTag: string, assignedStudents: number, maxCapacity: number) => void;
   onArchiveHall: (id: string) => void;
-  onApplyPreset: (preset: '70_MIXED' | '480_SAME') => void;
   onUpdateHall: (id: string, patch: Partial<HallSettings>) => void;
   onCreateOfficialRoom: (kind: 'MEETING' | 'CO_STUDY', title: string, maxMembers: number) => void;
   sessions: RoomGroupSession[];
   onClose: () => void;
 }
 
-const SUBJECT_PRESETS = ['Banking', 'SSC', 'Railways', 'NEET', 'JEE'];
+const WARM_BG =
+  'radial-gradient(115% 65% at 12% 0%, #f1e6b8 0%, rgba(241,230,184,0) 60%), radial-gradient(105% 70% at 92% 4%, #dceadf 0%, rgba(220,234,223,0) 58%), linear-gradient(180deg, #f4f1e6 0%, #eceee8 52%, #e6ebe3 100%)';
+
+const CARD_STYLE: React.CSSProperties = {
+  background: '#ffffff',
+  borderRadius: 18,
+  padding: 14,
+  border: '1px solid rgba(44, 48, 46, 0.06)',
+  boxShadow: '0 4px 14px rgba(30, 33, 31, 0.04)',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 10,
+};
+
+const PILL_INPUT: React.CSSProperties = {
+  width: '100%',
+  border: '1.5px solid rgba(44, 48, 46, 0.09)',
+  borderRadius: 999,
+  padding: '10px 14px',
+  fontSize: 13,
+  fontWeight: 600,
+  background: '#F8F7F2',
+  color: '#1E211F',
+  outline: 'none',
+};
+
+const AMBER_BTN: React.CSSProperties = {
+  border: 'none',
+  borderRadius: 999,
+  padding: '11px 16px',
+  fontSize: 13.5,
+  fontWeight: 800,
+  background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+  color: '#1E211F',
+  boxShadow: '0 6px 16px rgba(245, 170, 8, 0.25)',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 6,
+  cursor: 'pointer',
+};
 
 export function LecturerControlModal({
   role,
-  onChangeRole,
+  currentUserId,
+  currentUserName,
   halls,
-  activeHallId,
   onSelectHall,
   onCreateHall,
   onArchiveHall,
-  onApplyPreset,
   onUpdateHall,
   onCreateOfficialRoom,
   sessions,
   onClose,
 }: LecturerControlModalProps) {
   const isStaff = role === 'STAFF';
-  const activeHall = halls.find((h) => h.id === activeHallId) ?? halls[0];
+  // Strictly scope management to ONLY the single lobby created by this lecturer
+  const myHall =
+    halls.find(
+      (h) =>
+        (currentUserId && h.createdBy === currentUserId) ||
+        (currentUserName && h.createdBy.trim().toLowerCase() === currentUserName.trim().toLowerCase()),
+    ) ?? null;
+
   const [newHallName, setNewHallName] = useState('');
-  const [newHallSubject, setNewHallSubject] = useState('Railways');
-  const [newHallStudents, setNewHallStudents] = useState(20);
+  const [newHallSubject, setNewHallSubject] = useState('General');
   const [newHallCap, setNewHallCap] = useState(30);
+  const [draftAnnouncement, setDraftAnnouncement] = useState(myHall?.announcement ?? '');
 
   const [newTitle, setNewTitle] = useState('');
   const [newKind, setNewKind] = useState<'MEETING' | 'CO_STUDY'>('MEETING');
   const [newMax, setNewMax] = useState(20);
-  const [draftAnnouncement, setDraftAnnouncement] = useState(activeHall?.announcement ?? '');
 
   useEffect(() => {
-    setDraftAnnouncement(activeHall?.announcement ?? '');
-  }, [activeHall?.id, activeHall?.announcement]);
+    setDraftAnnouncement(myHall?.announcement ?? '');
+  }, [myHall?.id, myHall?.announcement]);
 
   const officialRooms = sessions.filter((s) => s.official);
-  const totalStudents = halls.reduce((sum, h) => sum + h.assignedStudents, 0);
-  const totalCapacity = halls.reduce((sum, h) => sum + h.maxCapacity, 0);
-  const canAddMore = halls.length < MAX_ATMOSPHERES_PER_STAFF;
-
-  // Number repeated classroom names cleanly (e.g. "Banking #1", "Banking #2")
-  const nameCounts = halls.reduce<Record<string, number>>((acc, h) => {
-    const key = h.name.trim().toLowerCase();
-    acc[key] = (acc[key] ?? 0) + 1;
-    return acc;
-  }, {});
-  const seenCounts: Record<string, number> = {};
-  const labelFor = (h: HallSettings) => {
-    const key = h.name.trim().toLowerCase();
-    if ((nameCounts[key] ?? 0) <= 1) return h.name;
-    seenCounts[key] = (seenCounts[key] ?? 0) + 1;
-    return `${h.name} #${seenCounts[key]}`;
-  };
+  const nameTaken = isLobbyNameTaken(newHallName, halls);
+  const nameSuggestions = nameTaken ? suggestAlternativeLobbyNames(newHallName, halls) : [];
 
   return (
     <div
       style={{
         position: 'fixed',
         inset: 0,
-        background: 'rgba(44, 48, 46, 0.36)',
+        background: 'rgba(30, 33, 31, 0.42)',
+        backdropFilter: 'blur(5px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        zIndex: 55,
-        padding: 16,
+        zIndex: 60,
+        padding: 14,
       }}
     >
       <div
         style={{
-          width: 'min(800px, 100%)',
-          maxHeight: 'min(690px, 94vh)',
-          background: 'var(--paper)',
-          border: '1.5px solid var(--border)',
-          borderRadius: 18,
-          padding: 20,
+          width: 'min(480px, 100%)',
+          maxHeight: '88dvh',
+          overflowY: 'auto',
+          background: WARM_BG,
+          border: '1px solid rgba(44, 48, 46, 0.08)',
+          borderRadius: 24,
+          padding: 18,
           display: 'flex',
           flexDirection: 'column',
-          gap: 13,
-          overflowY: 'auto',
+          gap: 12,
+          boxShadow: '0 20px 50px rgba(30, 33, 31, 0.2)',
         }}
       >
+        {/* Header */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <div
             style={{
               width: 38,
               height: 38,
-              borderRadius: 11,
-              background: 'rgba(122,79,125,0.16)',
-              color: '#7a4f7d',
+              borderRadius: 12,
+              background: '#fff',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
+              boxShadow: '0 2px 8px rgba(44,48,46,0.06)',
+              flexShrink: 0,
             }}
           >
-            <GraduationCap size={20} />
+            <GraduationCap size={19} color="#D49A14" />
           </div>
-          <div>
-            <h2 style={{ fontSize: 18, fontWeight: 700 }}>Lecturer & Staff Control Room</h2>
-            <p style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-              Manage up to <strong>3 active classroom atmospheres</strong> — distinct subjects (Banking, SSC, Railways) or 3 classes of the same subject.
-            </p>
-          </div>
+          <h2 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#1E211F', flex: 1 }}>
+            Lecturer Room
+          </h2>
           <button
             onClick={onClose}
+            aria-label="Close lecturer room"
             style={{
-              marginLeft: 'auto',
-              border: '1px solid var(--border)',
-              background: 'var(--card-elevated)',
-              borderRadius: 10,
-              padding: 6,
+              width: 32,
+              height: 32,
+              borderRadius: '50%',
+              border: 'none',
+              background: 'rgba(255,255,255,0.9)',
+              color: '#3F4441',
               display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
             }}
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
 
-        {/* Role Preview Switcher */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            flexWrap: 'wrap',
-            padding: '8px 12px',
-            borderRadius: 12,
-            background: 'var(--card)',
-            border: '1px solid var(--border)',
-          }}
-        >
-          <ShieldCheck size={16} color={isStaff ? '#7a4f7d' : 'var(--ink-muted)'} />
-          <span style={{ fontSize: 12.5, fontWeight: 700 }}>Active Role:</span>
-          <div style={{ display: 'flex', gap: 6, marginLeft: 'auto' }}>
-            {(['STUDENT', 'STAFF'] as UserRole[]).map((r) => (
-              <button
-                key={r}
-                onClick={() => onChangeRole(r)}
-                style={{
-                  padding: '5px 12px',
-                  borderRadius: 8,
-                  fontSize: 12,
-                  fontWeight: 700,
-                  border: `1.5px solid ${role === r ? (r === 'STAFF' ? '#7a4f7d' : 'var(--slate)') : 'var(--border)'}`,
-                  background: role === r ? (r === 'STAFF' ? '#7a4f7d' : 'var(--slate)') : 'var(--card-elevated)',
-                  color: role === r ? '#fff' : 'var(--ink)',
-                }}
-              >
-                {r === 'STAFF' ? 'STAFF (Lecturer)' : 'STUDENT'}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {!isStaff && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              padding: '10px 14px',
-              borderRadius: 11,
-              background: 'rgba(217,130,69,0.12)',
-              border: '1px solid rgba(217,130,69,0.35)',
-              fontSize: 12.5,
-              color: 'var(--ink)',
-            }}
-          >
-            <Lock size={15} color="var(--terracotta)" />
-            <span>
-              Viewing as <strong>Student</strong> — you can switch between active classrooms below, while only <strong>Staff / Lecturers</strong> can create or edit atmospheres.
-            </span>
-          </div>
-        )}
-
-        {/* Active Classrooms / Atmospheres (Max 3 per staff) */}
-        <div
-          style={{
-            background: 'var(--card-elevated)',
-            border: '1.5px solid var(--border)',
-            borderRadius: 13,
-            padding: 14,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 10,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13, fontWeight: 700 }}>
-              <Layers size={15} color="#7a4f7d" />
-              Active Classrooms ({halls.length}/{MAX_ATMOSPHERES_PER_STAFF})
-              <span
-                style={{
-                  fontSize: 11,
-                  fontWeight: 700,
-                  padding: '2px 8px',
-                  borderRadius: 7,
-                  background: 'rgba(122,79,125,0.12)',
-                  color: '#7a4f7d',
-                }}
-              >
-                {totalStudents}/{totalCapacity} students total
-              </span>
-            </div>
-            {isStaff && (
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button
-                  onClick={() => onApplyPreset('70_MIXED')}
-                  style={{
-                    border: '1px solid var(--border)',
-                    background: 'var(--card)',
-                    borderRadius: 8,
-                    padding: '4px 9px',
-                    fontSize: 11,
-                    fontWeight: 700,
-                    color: 'var(--ink)',
-                  }}
-                >
-                  70 Split (30/20/20)
-                </button>
-                <button
-                  onClick={() => onApplyPreset('480_SAME')}
-                  style={{
-                    border: '1px solid var(--border)',
-                    background: 'var(--card)',
-                    borderRadius: 8,
-                    padding: '4px 9px',
-                    fontSize: 11,
-                    fontWeight: 700,
-                    color: '#7a4f7d',
-                  }}
-                >
-                  480 Banking (160×3)
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Classroom Cards */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 8 }}>
-            {halls.map((h) => {
-              const selected = h.id === activeHall?.id;
-              return (
-                <div
-                  key={h.id}
-                  onClick={() => onSelectHall(h.id)}
-                  style={{
-                    cursor: 'pointer',
-                    borderRadius: 11,
-                    padding: '10px 12px',
-                    border: `1.5px solid ${selected ? '#7a4f7d' : 'var(--border)'}`,
-                    background: selected ? 'rgba(122,79,125,0.09)' : '#fff',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 4,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                    <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>{labelFor(h)}</span>
-                    {isStaff && halls.length > 1 && (
-                      <button
-                        title="Archive classroom"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onArchiveHall(h.id);
-                        }}
-                        style={{
-                          border: 'none',
-                          background: 'transparent',
-                          color: 'var(--danger)',
-                          display: 'flex',
-                          padding: 2,
-                        }}
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    )}
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <span
-                      style={{
-                        fontSize: 10.5,
-                        fontWeight: 700,
-                        padding: '1px 6px',
-                        borderRadius: 5,
-                        background: 'rgba(59,110,140,0.12)',
-                        color: 'var(--slate)',
-                      }}
-                    >
-                      {h.subjectTag}
-                    </span>
-                    <span style={{ fontSize: 11, color: 'var(--ink-muted)', fontWeight: 600 }}>
-                      {h.assignedStudents}/{h.maxCapacity} students
-                    </span>
-                    {h.examMode && (
-                      <span
-                        style={{
-                          fontSize: 10,
-                          fontWeight: 800,
-                          color: '#c44e48',
-                        }}
-                      >
-                        SILENT
-                      </span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Create New Classroom Atmosphere */}
-          {isStaff && (
+        {/* Hard block for Students */}
+        {!isStaff ? (
+          <div style={{ ...CARD_STYLE, alignItems: 'center', textAlign: 'center', padding: '26px 18px' }}>
             <div
               style={{
-                borderTop: '1px solid var(--border)',
-                paddingTop: 10,
+                width: 48,
+                height: 48,
+                borderRadius: '50%',
+                background: 'rgba(196, 78, 72, 0.12)',
                 display: 'flex',
-                flexDirection: 'column',
-                gap: 7,
+                alignItems: 'center',
+                justifyContent: 'center',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--ink-muted)' }}>
-                  Quick subject:
+              <Lock size={22} color="#C44E48" />
+            </div>
+            <div style={{ fontSize: 15, fontWeight: 800, color: '#1E211F' }}>
+              Lecturers Only
+            </div>
+            <div style={{ fontSize: 12.5, fontWeight: 600, color: '#6B6E6B' }}>
+              Students cannot access the Lecturer Room.
+            </div>
+            <button onClick={onClose} style={{ ...AMBER_BTN, width: '100%', marginTop: 4 }}>
+              Back
+            </button>
+          </div>
+        ) : (
+          <>
+            {/* My Single Lobby Card (1 lobby max per lecturer) */}
+            <div style={CARD_STYLE}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: 13, fontWeight: 800, color: '#1E211F' }}>
+                  My Lobby ({myHall ? '1' : '0'}/1)
                 </span>
-                {SUBJECT_PRESETS.map((sub) => (
-                  <button
-                    key={sub}
-                    disabled={!canAddMore}
-                    onClick={() => {
-                      setNewHallSubject(sub);
-                      setNewHallName(sub);
-                    }}
+                {myHall && (
+                  <span
                     style={{
-                      border: `1px solid ${newHallSubject === sub ? '#7a4f7d' : 'var(--border)'}`,
-                      background: newHallSubject === sub ? 'rgba(122,79,125,0.14)' : '#fff',
-                      color: 'var(--ink)',
-                      borderRadius: 6,
-                      padding: '2px 8px',
-                      fontSize: 11,
-                      fontWeight: 600,
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      padding: '3px 9px',
+                      borderRadius: 999,
+                      background: 'rgba(93,138,102,0.14)',
+                      color: '#4E7C57',
                     }}
                   >
-                    {sub}
+                    {myHall.subjectTag} · {myHall.maxCapacity} seats
+                  </span>
+                )}
+              </div>
+
+              {!myHall ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                  <div>
+                    <input
+                      value={newHallName}
+                      onChange={(e) => setNewHallName(e.target.value)}
+                      placeholder="Lobby name"
+                      style={{
+                        ...PILL_INPUT,
+                        border: nameTaken ? '1.5px solid #F5AA08' : PILL_INPUT.border,
+                      }}
+                    />
+                    {nameTaken && (
+                      <div
+                        style={{
+                          marginTop: 7,
+                          background: 'rgba(255, 244, 214, 0.96)',
+                          border: '1px solid rgba(245, 170, 8, 0.5)',
+                          borderRadius: 14,
+                          padding: '8px 10px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6,
+                        }}
+                      >
+                        <span style={{ fontSize: 11, fontWeight: 700, color: '#7D5800' }}>
+                          Name taken. Try one:
+                        </span>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                          {nameSuggestions.map((alt) => (
+                            <button
+                              key={alt}
+                              type="button"
+                              onClick={() => setNewHallName(alt)}
+                              style={{
+                                border: '1px solid rgba(245,170,8,0.6)',
+                                background: '#fff',
+                                color: '#1E211F',
+                                borderRadius: 999,
+                                padding: '4px 10px',
+                                fontSize: 11,
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {alt}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 96px', gap: 8 }}>
+                    <input
+                      value={newHallSubject}
+                      onChange={(e) => setNewHallSubject(e.target.value)}
+                      placeholder="Subject"
+                      style={PILL_INPUT}
+                    />
+                    <input
+                      type="number"
+                      min={2}
+                      max={50}
+                      value={newHallCap}
+                      onChange={(e) =>
+                        setNewHallCap(Math.max(2, Math.min(50, Number(e.target.value) || 30)))
+                      }
+                      aria-label="Max seats"
+                      style={{ ...PILL_INPUT, textAlign: 'center' }}
+                    />
+                  </div>
+
+                  <button
+                    disabled={!newHallName.trim() || nameTaken}
+                    onClick={() => {
+                      const clean = newHallName.trim();
+                      if (!clean || nameTaken) return;
+                      onCreateHall(clean, newHallSubject.trim() || 'General', 0, newHallCap);
+                      setNewHallName('');
+                    }}
+                    style={{
+                      ...AMBER_BTN,
+                      opacity: newHallName.trim() && !nameTaken ? 1 : 0.5,
+                    }}
+                  >
+                    <Plus size={15} /> Create My Lobby
                   </button>
-                ))}
-              </div>
-              <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }}>
-                <input
-                  disabled={!canAddMore}
-                  value={newHallName}
-                  onChange={(e) => setNewHallName(e.target.value)}
-                  placeholder="Classroom name (duplicates allowed)"
-                  style={{
-                    flex: 1,
-                    minWidth: 170,
-                    border: '1px solid var(--border)',
-                    borderRadius: 9,
-                    padding: '6px 10px',
-                    background: '#fff',
-                    fontSize: 12.5,
-                  }}
-                />
-                <input
-                  disabled={!canAddMore}
-                  value={newHallSubject}
-                  onChange={(e) => setNewHallSubject(e.target.value)}
-                  placeholder="Subject"
-                  style={{
-                    width: 105,
-                    border: '1px solid var(--border)',
-                    borderRadius: 9,
-                    padding: '6px 9px',
-                    background: '#fff',
-                    fontSize: 12.5,
-                  }}
-                />
-                <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)' }}>
-                  Stu
-                  <input
-                    type="number"
-                    min={0}
-                    max={500}
-                    disabled={!canAddMore}
-                    value={newHallStudents}
-                    onChange={(e) => setNewHallStudents(Math.max(0, Math.min(500, Number(e.target.value) || 0)))}
-                    style={{ width: 58, textAlign: 'center', border: '1px solid var(--border)', borderRadius: 8, padding: '5px 4px', fontSize: 12, fontWeight: 700 }}
-                  />
-                </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)' }}>
-                  Cap
-                  <input
-                    type="number"
-                    min={5}
-                    max={500}
-                    disabled={!canAddMore}
-                    value={newHallCap}
-                    onChange={(e) => setNewHallCap(Math.max(5, Math.min(500, Number(e.target.value) || 30)))}
-                    style={{ width: 58, textAlign: 'center', border: '1px solid var(--border)', borderRadius: 8, padding: '5px 4px', fontSize: 12, fontWeight: 700 }}
-                  />
-                </label>
-                <button
-                  disabled={!canAddMore}
-                  onClick={() => {
-                    const name = newHallName.trim() || newHallSubject.trim() || 'Study Hall';
-                    const subject = newHallSubject.trim() || name;
-                    const cap = Math.max(5, Math.min(500, Math.max(newHallCap, newHallStudents)));
-                    onCreateHall(name, subject, Math.min(newHallStudents, cap), cap);
-                    setNewHallName('');
-                  }}
-                  style={{
-                    border: 'none',
-                    borderRadius: 9,
-                    padding: '7px 12px',
-                    fontWeight: 700,
-                    fontSize: 12,
-                    background: canAddMore ? '#7a4f7d' : 'var(--border)',
-                    color: '#fff',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 4,
-                  }}
-                >
-                  <Plus size={14} /> Add Class
-                </button>
-              </div>
-              {!canAddMore && (
-                <div style={{ fontSize: 11, color: 'var(--terracotta)', fontWeight: 700 }}>
-                  Maximum of 3 active atmospheres reached. Archive one above to add another classroom.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      background: '#F8F7F2',
+                      borderRadius: 14,
+                      padding: '10px 12px',
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontSize: 14.5,
+                          fontWeight: 800,
+                          color: '#1E211F',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {myHall.name}
+                      </div>
+                      <div style={{ fontSize: 11.5, fontWeight: 600, color: '#6B6E6B' }}>
+                        Only you can manage this lobby
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                      <button
+                        onClick={() => onSelectHall(myHall.id)}
+                        style={{
+                          border: 'none',
+                          borderRadius: 999,
+                          padding: '7px 12px',
+                          fontSize: 11.5,
+                          fontWeight: 800,
+                          background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+                          color: '#1E211F',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Open
+                      </button>
+                      <button
+                        onClick={() => onArchiveHall(myHall.id)}
+                        aria-label="Delete my lobby"
+                        style={{
+                          border: '1px solid rgba(196,78,72,0.35)',
+                          borderRadius: 999,
+                          width: 32,
+                          height: 32,
+                          background: 'rgba(196,78,72,0.08)',
+                          color: '#C44E48',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Quick Lobby Controls */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 7 }}>
+                    <button
+                      onClick={() => onUpdateHall(myHall.id, { examMode: !myHall.examMode })}
+                      style={{
+                        border: myHall.examMode ? '1.5px solid #C44E48' : '1px solid rgba(44,48,46,0.1)',
+                        borderRadius: 999,
+                        padding: '8px 6px',
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        background: myHall.examMode ? 'rgba(196,78,72,0.12)' : '#F7F6F1',
+                        color: myHall.examMode ? '#C44E48' : '#3F4441',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 4,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <VolumeX size={13} /> Silence
+                    </button>
+                    <button
+                      onClick={() => onUpdateHall(myHall.id, { voiceEnabled: !myHall.voiceEnabled })}
+                      style={{
+                        border: myHall.voiceEnabled ? '1.5px solid #4E7C57' : '1px solid rgba(44,48,46,0.1)',
+                        borderRadius: 999,
+                        padding: '8px 6px',
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        background: myHall.voiceEnabled ? 'rgba(93,138,102,0.14)' : '#F7F6F1',
+                        color: myHall.voiceEnabled ? '#4E7C57' : '#3F4441',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 4,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Mic size={13} /> Voice
+                    </button>
+                    <button
+                      onClick={() =>
+                        onUpdateHall(myHall.id, { allowStudentGroups: !myHall.allowStudentGroups })
+                      }
+                      style={{
+                        border: myHall.allowStudentGroups ? '1.5px solid #F5AA08' : '1px solid rgba(44,48,46,0.1)',
+                        borderRadius: 999,
+                        padding: '8px 6px',
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        background: myHall.allowStudentGroups ? 'rgba(245,170,8,0.16)' : '#F7F6F1',
+                        color: myHall.allowStudentGroups ? '#9C6D00' : '#3F4441',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 4,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Users size={13} /> Groups
+                    </button>
+                  </div>
+
+                  {/* Announcement */}
+                  <div style={{ display: 'flex', gap: 7 }}>
+                    <input
+                      value={draftAnnouncement}
+                      onChange={(e) => setDraftAnnouncement(e.target.value)}
+                      placeholder="Announcement for your lobby"
+                      style={{ ...PILL_INPUT, flex: 1 }}
+                    />
+                    <button
+                      onClick={() =>
+                        onUpdateHall(myHall.id, { announcement: draftAnnouncement.trim() })
+                      }
+                      style={{
+                        ...AMBER_BTN,
+                        padding: '9px 14px',
+                        fontSize: 12.5,
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Bell size={13} /> Post
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
-          )}
-        </div>
 
-        {/* Selected Atmosphere Settings */}
-        {activeHall && (
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-              gap: 12,
-              opacity: isStaff ? 1 : 0.72,
-            }}
-          >
-            <div style={{ background: 'var(--card-elevated)', border: '1.5px solid var(--border)', borderRadius: 13, padding: 14 }}>
-              <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--ink-muted)', display: 'block', marginBottom: 4 }}>
-                Selected Classroom Name
-              </label>
-              <input
-                disabled={!isStaff}
-                value={activeHall.name}
-                onChange={(e) => onUpdateHall(activeHall.id, { name: e.target.value })}
-                style={{
-                  width: '100%',
-                  border: '1px solid var(--border)',
-                  borderRadius: 9,
-                  padding: '6px 10px',
-                  background: '#fff',
-                  fontWeight: 600,
-                }}
-              />
-              <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--ink-muted)', display: 'block', marginTop: 8, marginBottom: 4 }}>
-                Subject Tag
-              </label>
-              <input
-                disabled={!isStaff}
-                value={activeHall.subjectTag}
-                onChange={(e) => onUpdateHall(activeHall.id, { subjectTag: e.target.value })}
-                style={{
-                  width: '100%',
-                  border: '1px solid var(--border)',
-                  borderRadius: 9,
-                  padding: '6px 10px',
-                  background: '#fff',
-                  fontWeight: 600,
-                }}
-              />
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, gap: 8 }}>
-                <span style={{ fontSize: 12, fontWeight: 600 }}>Assigned / Cap</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <input
-                    type="number"
-                    min={0}
-                    max={500}
-                    disabled={!isStaff}
-                    value={activeHall.assignedStudents}
-                    onChange={(e) => {
-                      const next = Math.max(0, Math.min(500, Number(e.target.value) || 0));
-                      onUpdateHall(activeHall.id, {
-                        assignedStudents: next,
-                        maxCapacity: Math.max(activeHall.maxCapacity, next),
-                      });
-                    }}
-                    style={{ width: 60, textAlign: 'center', border: '1px solid var(--border)', borderRadius: 8, padding: '4px 5px', fontWeight: 700 }}
-                  />
-                  <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>/</span>
-                  <input
-                    type="number"
-                    min={5}
-                    max={500}
-                    disabled={!isStaff}
-                    value={activeHall.maxCapacity}
-                    onChange={(e) => {
-                      const cap = Math.max(5, Math.min(500, Number(e.target.value) || 50));
-                      onUpdateHall(activeHall.id, {
-                        maxCapacity: cap,
-                        assignedStudents: Math.min(activeHall.assignedStudents, cap),
-                      });
-                    }}
-                    style={{ width: 60, textAlign: 'center', border: '1px solid var(--border)', borderRadius: 8, padding: '4px 5px', fontWeight: 700 }}
-                  />
-                </div>
+            {/* Official Session Launcher */}
+            <div style={CARD_STYLE}>
+              <span style={{ fontSize: 13, fontWeight: 800, color: '#1E211F' }}>
+                Start Official Session
+              </span>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
+                {(['MEETING', 'CO_STUDY'] as const).map((k) => {
+                  const active = newKind === k;
+                  return (
+                    <button
+                      key={k}
+                      onClick={() => setNewKind(k)}
+                      style={{
+                        border: active ? '1.5px solid #F5AA08' : '1px solid rgba(44,48,46,0.1)',
+                        borderRadius: 999,
+                        padding: '8px 10px',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        background: active
+                          ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)'
+                          : '#F7F6F1',
+                        color: active ? '#1E211F' : '#4D524E',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {k === 'MEETING' ? 'Meeting' : 'Co-Study'}
+                    </button>
+                  );
+                })}
               </div>
-            </div>
-
-            <div style={{ background: 'var(--card-elevated)', border: '1.5px solid var(--border)', borderRadius: 13, padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <ToggleRow
-                icon={<VolumeX size={15} />}
-                label="Strict Exam Silence Mode"
-                active={activeHall.examMode}
-                disabled={!isStaff}
-                accent="#c44e48"
-                onToggle={() => onUpdateHall(activeHall.id, { examMode: !activeHall.examMode })}
-              />
-              <ToggleRow
-                icon={<Users size={15} />}
-                label="Allow Student Peer Groups"
-                active={activeHall.allowStudentGroups}
-                disabled={!isStaff}
-                accent="var(--sage)"
-                onToggle={() => onUpdateHall(activeHall.id, { allowStudentGroups: !activeHall.allowStudentGroups })}
-              />
-              <ToggleRow
-                icon={<Mic size={15} />}
-                label="Enable Campus Voice Rooms"
-                active={activeHall.voiceEnabled}
-                disabled={!isStaff}
-                accent="var(--slate)"
-                onToggle={() => onUpdateHall(activeHall.id, { voiceEnabled: !activeHall.voiceEnabled })}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Live Hall Announcement Banner */}
-        {activeHall && (
-          <div style={{ background: 'var(--card-elevated)', border: '1.5px solid var(--border)', borderRadius: 13, padding: 14 }}>
-            <label style={{ fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-              <Bell size={14} color="#7a4f7d" /> Announcement for {activeHall.name}
-            </label>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input
-                disabled={!isStaff}
-                value={draftAnnouncement}
-                onChange={(e) => setDraftAnnouncement(e.target.value)}
-                placeholder="e.g. Banking mock test starts at 3:00 PM — keep mics muted."
-                style={{
-                  flex: 1,
-                  border: '1px solid var(--border)',
-                  borderRadius: 9,
-                  padding: '7px 10px',
-                  background: '#fff',
-                }}
-              />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 82px', gap: 7 }}>
+                <input
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="Session title"
+                  style={PILL_INPUT}
+                />
+                <input
+                  type="number"
+                  min={2}
+                  max={50}
+                  value={newMax}
+                  onChange={(e) =>
+                    setNewMax(Math.max(2, Math.min(50, Number(e.target.value) || 20)))
+                  }
+                  aria-label="Max seats"
+                  style={{ ...PILL_INPUT, textAlign: 'center' }}
+                />
+              </div>
               <button
-                disabled={!isStaff}
-                onClick={() => onUpdateHall(activeHall.id, { announcement: draftAnnouncement.trim() })}
-                style={{
-                  border: 'none',
-                  borderRadius: 9,
-                  padding: '7px 14px',
-                  fontWeight: 700,
-                  fontSize: 12.5,
-                  background: isStaff ? '#7a4f7d' : 'var(--border)',
-                  color: '#fff',
+                disabled={!newTitle.trim()}
+                onClick={() => {
+                  const clean = newTitle.trim();
+                  if (!clean) return;
+                  onCreateOfficialRoom(newKind, clean, newMax);
+                  setNewTitle('');
                 }}
+                style={{ ...AMBER_BTN, opacity: newTitle.trim() ? 1 : 0.5 }}
               >
-                Broadcast
+                <Plus size={15} /> Create Session
               </button>
-            </div>
-          </div>
-        )}
 
-        {/* Staff Create Official Session */}
-        <div style={{ background: 'var(--card-elevated)', border: '1.5px solid var(--border)', borderRadius: 13, padding: 14 }}>
-          <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 8 }}>
-            Create Official Staff Session
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <select
-              disabled={!isStaff}
-              value={newKind}
-              onChange={(e) => setNewKind(e.target.value as 'MEETING' | 'CO_STUDY')}
-              style={{ border: '1px solid var(--border)', borderRadius: 9, padding: '7px 10px', background: '#fff' }}
-            >
-              <option value="MEETING">Official Lecture / Meeting</option>
-              <option value="CO_STUDY">Official Guided Co-Study</option>
-            </select>
-            <input
-              disabled={!isStaff}
-              value={newTitle}
-              onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="e.g. Quantitative Aptitude Revision"
-              style={{ flex: 1, minWidth: 180, border: '1px solid var(--border)', borderRadius: 9, padding: '7px 10px', background: '#fff' }}
-            />
-            <input
-              type="number"
-              min={2}
-              max={50}
-              disabled={!isStaff}
-              value={newMax}
-              onChange={(e) => setNewMax(Math.max(2, Math.min(50, Number(e.target.value) || 20)))}
-              style={{ width: 64, textAlign: 'center', border: '1px solid var(--border)', borderRadius: 9, padding: '7px 6px' }}
-            />
-            <button
-              disabled={!isStaff || !newTitle.trim()}
-              onClick={() => {
-                onCreateOfficialRoom(newKind, newTitle.trim(), newMax);
-                setNewTitle('');
-              }}
-              style={{
-                border: 'none',
-                borderRadius: 9,
-                padding: '7px 14px',
-                fontWeight: 700,
-                fontSize: 12.5,
-                background: isStaff && newTitle.trim() ? 'var(--sage)' : 'var(--border)',
-                color: '#fff',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 5,
-              }}
-            >
-              <Plus size={15} /> Create
-            </button>
-          </div>
-          {officialRooms.length > 0 && (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
-              {officialRooms.map((r) => (
-                <span
-                  key={r.id}
-                  style={{
-                    fontSize: 11.5,
-                    fontWeight: 700,
-                    padding: '4px 9px',
-                    borderRadius: 8,
-                    background: 'rgba(122,79,125,0.12)',
-                    color: '#7a4f7d',
-                  }}
-                >
-                  STAFF · {r.title} ({r.approvedMembers.length}/{r.maxMembers})
-                </span>
-              ))}
+              {officialRooms.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 2 }}>
+                  {officialRooms.map((r) => (
+                    <div
+                      key={r.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '7px 10px',
+                        borderRadius: 12,
+                        background: '#F7F6F1',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: '#1E211F',
+                      }}
+                    >
+                      <span>{r.title}</span>
+                      <span style={{ fontSize: 11, color: '#6B6E6B' }}>
+                        {r.approvedMembers.length}/{r.maxMembers}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          </>
+        )}
       </div>
     </div>
-  );
-}
-
-function ToggleRow({
-  icon,
-  label,
-  active,
-  disabled,
-  accent,
-  onToggle,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  active: boolean;
-  disabled: boolean;
-  accent: string;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      disabled={disabled}
-      onClick={onToggle}
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 8,
-        border: '1px solid var(--border)',
-        background: active ? `${accent}14` : '#fff',
-        borderRadius: 9,
-        padding: '6px 10px',
-        fontSize: 12,
-        fontWeight: 700,
-        color: 'var(--ink)',
-      }}
-    >
-      <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        {icon} {label}
-      </span>
-      <span
-        style={{
-          fontSize: 10.5,
-          padding: '2px 7px',
-          borderRadius: 6,
-          background: active ? accent : 'var(--border)',
-          color: '#fff',
-        }}
-      >
-        {active ? 'ON' : 'OFF'}
-      </span>
-    </button>
   );
 }
