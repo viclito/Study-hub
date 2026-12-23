@@ -87,31 +87,34 @@ export function AvatarCustomizerModal({
       style={{
         position: 'fixed',
         inset: 0,
-        background: 'rgba(44, 48, 46, 0.36)',
+        background: 'rgba(30, 33, 31, 0.38)',
+        backdropFilter: 'blur(4px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         zIndex: 55,
-        padding: 'calc(10px + env(safe-area-inset-top, 0px)) 10px calc(10px + env(safe-area-inset-bottom, 0px))',
+        padding: 12,
       }}
     >
       <div
         className="avatar-customizer-modal"
         style={{
           width: 'min(820px, 100%)',
-          maxHeight: 'min(640px, 92dvh)',
-          background: 'var(--paper)',
-          border: '1.5px solid var(--border)',
-          borderRadius: 18,
+          maxHeight: 'min(640px, 90dvh)',
+          background:
+            'radial-gradient(115% 65% at 12% 0%, #f1e6b8 0%, rgba(241,230,184,0) 60%), radial-gradient(105% 70% at 92% 4%, #dceadf 0%, rgba(220,234,223,0) 58%), linear-gradient(180deg, #f4f1e6 0%, #eceee8 52%, #e6ebe3 100%)',
+          border: '1px solid rgba(44, 48, 46, 0.08)',
+          borderRadius: 24,
           padding: 18,
           display: 'flex',
           flexDirection: 'column',
           gap: 14,
           overflow: 'hidden',
+          boxShadow: '0 20px 50px rgba(30, 33, 31, 0.18)',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <h2 style={{ fontSize: 17, fontWeight: 700 }}>Avatar</h2>
+          <h2 style={{ fontSize: 18, fontWeight: 800, color: '#1E211F', letterSpacing: '-0.02em' }}>Avatar</h2>
           <button
             title="Reset defaults"
             onClick={() => {
@@ -120,27 +123,35 @@ export function AvatarCustomizerModal({
             }}
             style={{
               marginLeft: 'auto',
-              border: '1px solid var(--border)',
-              background: 'var(--card-elevated)',
-              borderRadius: 10,
-              padding: 6,
+              border: '1px solid rgba(44, 48, 46, 0.08)',
+              background: '#fff',
+              borderRadius: 999,
+              width: 34,
+              height: 34,
               display: 'flex',
-              color: 'var(--ink-muted)',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: '#6F726A',
+              boxShadow: '0 2px 8px rgba(44,48,46,0.05)',
             }}
           >
-            <RotateCcw size={16} />
+            <RotateCcw size={15} />
           </button>
           <button
             onClick={onClose}
             style={{
-              border: '1px solid var(--border)',
-              background: 'var(--card-elevated)',
-              borderRadius: 10,
-              padding: 6,
+              border: '1px solid rgba(44, 48, 46, 0.08)',
+              background: '#fff',
+              borderRadius: 999,
+              width: 34,
+              height: 34,
               display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              boxShadow: '0 2px 8px rgba(44,48,46,0.05)',
             }}
           >
-            <X size={18} />
+            <X size={17} color="#1E211F" />
           </button>
         </div>
 
@@ -198,7 +209,17 @@ export function AvatarCustomizerModal({
               <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>
                 Model
               </label>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(3, 1fr)',
+                  gap: 4,
+                  background: 'rgba(255, 255, 255, 0.72)',
+                  padding: 4,
+                  borderRadius: 999,
+                  border: '1px solid rgba(44, 48, 46, 0.06)',
+                }}
+              >
                 {([
                   { id: 'female_saree', label: 'Saree' },
                   { id: 'anarkali', label: 'Anarkali' },
@@ -210,14 +231,16 @@ export function AvatarCustomizerModal({
                       key={opt.id}
                       onClick={() => selectGender(opt.id)}
                       style={{
-                        flex: 1,
-                        padding: '7px 10px',
-                        borderRadius: 10,
-                        border: active ? '2px solid var(--slate)' : '1.5px solid var(--border)',
-                        background: active ? 'rgba(59,110,140,0.14)' : 'var(--card-elevated)',
-                        fontWeight: active ? 700 : 600,
-                        fontSize: 13,
-                        color: 'var(--ink)',
+                        padding: '8px 10px',
+                        borderRadius: 999,
+                        border: 'none',
+                        background: active
+                          ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)'
+                          : 'transparent',
+                        fontWeight: 700,
+                        fontSize: 12.5,
+                        color: active ? '#1E211F' : '#6F726A',
+                        boxShadow: active ? '0 4px 10px rgba(245,170,8,0.22)' : 'none',
                       }}
                     >
                       {opt.label}
@@ -228,7 +251,7 @@ export function AvatarCustomizerModal({
             </div>
 
             <div>
-              <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>
+              <label style={{ fontSize: 11.5, fontWeight: 600, color: '#73766E', display: 'block', marginBottom: 4, paddingLeft: 4 }}>
                 Name
               </label>
               <input
@@ -237,10 +260,13 @@ export function AvatarCustomizerModal({
                 maxLength={24}
                 style={{
                   width: '100%',
-                  border: '1.5px solid var(--border)',
-                  borderRadius: 10,
-                  padding: '8px 12px',
-                  background: 'var(--card-elevated)',
+                  border: '1px solid rgba(44, 48, 46, 0.08)',
+                  borderRadius: 999,
+                  padding: '9px 14px',
+                  background: '#fff',
+                  fontWeight: 600,
+                  outline: 'none',
+                  boxShadow: '0 3px 10px rgba(44,48,46,0.04)',
                 }}
               />
             </div>
@@ -442,12 +468,15 @@ export function AvatarCustomizerModal({
               onClick={onClose}
               style={{
                 marginTop: 'auto',
-                background: 'var(--sage)',
-                color: '#fff',
+                background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+                color: '#1E211F',
                 border: 'none',
-                borderRadius: 10,
-                padding: '10px 16px',
+                borderRadius: 999,
+                height: 44,
+                padding: '0 18px',
                 fontWeight: 700,
+                fontSize: 14,
+                boxShadow: '0 6px 16px rgba(245,170,8,0.24)',
               }}
             >
               Done

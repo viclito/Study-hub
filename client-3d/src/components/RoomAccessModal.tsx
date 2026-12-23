@@ -112,55 +112,65 @@ export function RoomAccessModal({
       style={{
         position: 'fixed',
         inset: 0,
-        background: 'rgba(44, 48, 46, 0.36)',
+        background: 'rgba(30, 33, 31, 0.38)',
+        backdropFilter: 'blur(4px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         zIndex: 55,
-        padding: 18,
+        padding: 14,
       }}
     >
       <div
         style={{
-          width: 'min(780px, 100%)',
-          maxHeight: 'min(670px, 92vh)',
-          background: 'var(--paper)',
-          border: '1.5px solid var(--border)',
-          borderRadius: 18,
-          padding: 20,
+          width: 'min(520px, 100%)',
+          maxHeight: '88dvh',
+          background:
+            'radial-gradient(115% 65% at 12% 0%, #f1e6b8 0%, rgba(241,230,184,0) 60%), radial-gradient(105% 70% at 92% 4%, #dceadf 0%, rgba(220,234,223,0) 58%), linear-gradient(180deg, #f4f1e6 0%, #eceee8 52%, #e6ebe3 100%)',
+          border: '1px solid rgba(44, 48, 46, 0.08)',
+          borderRadius: 24,
+          padding: 18,
           display: 'flex',
           flexDirection: 'column',
           gap: 14,
           overflow: 'hidden',
+          boxShadow: '0 20px 50px rgba(30, 33, 31, 0.18)',
         }}
       >
         {/* Header */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          {isMeeting ? (
-            <Lock size={20} color="var(--slate)" />
-          ) : (
-            <Users size={20} color="var(--sage)" />
-          )}
-          <div>
-            <h2 style={{ fontSize: 18, fontWeight: 700 }}>
-              {isMeeting ? 'Private Group Meeting Rooms' : 'Co-Study Group Booths'}
-            </h2>
-            <p style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-              {isMeeting
-                ? 'Join only by invite code. Hosts see their seated attendee list and share the code directly in-app.'
-                : 'Every group spawns the exact number of 3D chairs and member seats matching its planned size.'}
-            </p>
+          <div
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 12,
+              background: '#fff',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              boxShadow: '0 2px 8px rgba(44,48,46,0.06)',
+              flexShrink: 0,
+            }}
+          >
+            {isMeeting ? (
+              <Lock size={17} color="#D49A14" />
+            ) : (
+              <Users size={17} color="#4E7C57" />
+            )}
           </div>
+          <h2 style={{ fontSize: 18, fontWeight: 800, color: '#1E211F', letterSpacing: '-0.02em' }}>
+            {isMeeting ? 'Private Meeting' : 'Co-Study'}
+          </h2>
           {isMeeting && activeMeetingId && onLeaveMeeting && (
             <button
               onClick={onLeaveMeeting}
               style={{
                 marginLeft: 'auto',
-                border: '1px solid var(--border)',
-                background: 'var(--card-elevated)',
+                border: '1px solid rgba(196,78,72,0.28)',
+                background: '#fff',
                 color: 'var(--danger)',
-                borderRadius: 9,
-                padding: '5px 10px',
+                borderRadius: 999,
+                padding: '6px 12px',
                 fontSize: 11.5,
                 fontWeight: 700,
                 display: 'flex',
@@ -175,89 +185,97 @@ export function RoomAccessModal({
             onClick={onClose}
             style={{
               marginLeft: isMeeting && activeMeetingId && onLeaveMeeting ? 6 : 'auto',
-              border: '1px solid var(--border)',
-              background: 'var(--card-elevated)',
-              borderRadius: 10,
-              padding: 6,
+              border: '1px solid rgba(44, 48, 46, 0.08)',
+              background: '#fff',
+              borderRadius: 999,
+              width: 34,
+              height: 34,
               display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              boxShadow: '0 2px 8px rgba(44,48,46,0.05)',
             }}
           >
-            <X size={18} />
+            <X size={17} color="#1E211F" />
           </button>
         </div>
 
-        {/* Mode Selector (NO total meeting count leaked to outsiders!) */}
-        <div style={{ display: 'flex', gap: 8 }}>
+        {/* Clean Pill Mode Toggle */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: 4,
+            background: 'rgba(255, 255, 255, 0.72)',
+            padding: 4,
+            borderRadius: 999,
+            border: '1px solid rgba(44, 48, 46, 0.06)',
+          }}
+        >
           <button
             onClick={() => setTab('create')}
             style={{
-              flex: 1,
-              padding: '10px 14px',
-              borderRadius: 12,
-              border: `1.5px solid ${tab === 'create' ? 'var(--slate)' : 'var(--border)'}`,
-              background: tab === 'create' ? 'rgba(59,110,140,0.12)' : 'var(--card-elevated)',
-              color: 'var(--ink)',
+              padding: '9px 12px',
+              borderRadius: 999,
+              border: 'none',
+              background:
+                tab === 'create'
+                  ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)'
+                  : 'transparent',
+              color: tab === 'create' ? '#1E211F' : '#6F726A',
               fontWeight: 700,
-              fontSize: 13.5,
+              fontSize: 13,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               gap: 6,
+              boxShadow: tab === 'create' ? '0 4px 12px rgba(245,170,8,0.24)' : 'none',
             }}
           >
-            <Plus size={16} />
-            {isMeeting ? 'Create Private Meeting' : 'Start Co-Study Group'}
+            <Plus size={15} />
+            Create
           </button>
           <button
             onClick={() => setTab('join')}
             style={{
-              flex: 1,
-              padding: '10px 14px',
-              borderRadius: 12,
-              border: `1.5px solid ${tab === 'join' ? 'var(--sage)' : 'var(--border)'}`,
-              background: tab === 'join' ? 'rgba(93,138,102,0.12)' : 'var(--card-elevated)',
-              color: 'var(--ink)',
+              padding: '9px 12px',
+              borderRadius: 999,
+              border: 'none',
+              background:
+                tab === 'join'
+                  ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)'
+                  : 'transparent',
+              color: tab === 'join' ? '#1E211F' : '#6F726A',
               fontWeight: 700,
-              fontSize: 13.5,
+              fontSize: 13,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               gap: 6,
+              boxShadow: tab === 'join' ? '0 4px 12px rgba(245,170,8,0.24)' : 'none',
             }}
           >
-            {isMeeting ? <KeyRound size={16} /> : <UserPlus size={16} />}
+            {isMeeting ? <KeyRound size={15} /> : <UserPlus size={15} />}
             {isMeeting
-              ? `Join by Invite Code${invitedToMe.length > 0 ? ` (${invitedToMe.length})` : ''}`
-              : `Active Groups (${filtered.length})`}
+              ? `Join${invitedToMe.length > 0 ? ` (${invitedToMe.length})` : ''}`
+              : `Join (${filtered.length})`}
           </button>
         </div>
 
-        <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {tab === 'choice' && (
+        <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {tab === 'choice' && !isMeeting && visibleSessions.length === 0 && (
             <div
               style={{
-                background: 'var(--card)',
-                border: '1.5px solid var(--border)',
-                borderRadius: 14,
-                padding: 16,
+                background: '#fff',
+                borderRadius: 20,
+                padding: '18px 16px',
                 fontSize: 13,
-                color: 'var(--ink)',
-                lineHeight: 1.5,
+                color: '#73766E',
+                textAlign: 'center',
+                border: '1px solid rgba(44,48,46,0.06)',
               }}
             >
-              {isMeeting ? (
-                <>
-                  <strong>Before entering the door:</strong> Choose{' '}
-                  <strong>Create Private Meeting</strong> to host a new committee with your own
-                  invite code (and share it in-app only with the people you pick), or{' '}
-                  <strong>Join by Invite Code</strong> if a host sent you a code. Outsiders only
-                  see the frosted outline — never counts or attendees.
-                </>
-              ) : (
-                <>
-                  <strong>1:1 dynamic chairs &amp; avatars:</strong> When you set a Co-Study group size (e.g., <strong>3</strong> or <strong>5</strong>), the 3D hall automatically places that exact number of Sculta chairs around the table and seats approved learners in them. Extend the seat count anytime!
-                </>
-              )}
+              Tap <strong>Create</strong> to start a group, or <strong>Join</strong> to pick one.
             </div>
           )}
 
@@ -343,55 +361,55 @@ export function RoomAccessModal({
                   setJoinCodeInput('');
                 }}
                 style={{
-                  background: 'var(--card)',
-                  border: '1.5px solid var(--border)',
-                  borderRadius: 14,
+                  background: '#fff',
+                  border: '1px solid rgba(44, 48, 46, 0.06)',
+                  borderRadius: 20,
                   padding: 14,
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: 8,
+                  gap: 10,
+                  boxShadow: '0 4px 14px rgba(44,48,46,0.04)',
                 }}
               >
-                <label style={{ fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <KeyRound size={14} color="var(--slate)" /> Enter Private Meeting Invite Code
+                <label style={{ fontSize: 12, fontWeight: 600, color: '#73766E', display: 'flex', alignItems: 'center', gap: 6, paddingLeft: 4 }}>
+                  <KeyRound size={14} color="#D49A14" /> Invite Code
                 </label>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input
                     value={joinCodeInput}
                     onChange={(e) => setJoinCodeInput(e.target.value)}
-                    placeholder="Enter code shared by host (e.g. MTG-402)"
+                    placeholder="e.g. MTG-402"
                     style={{
                       flex: 1,
-                      border: '1.5px solid var(--border)',
-                      borderRadius: 9,
-                      padding: '8px 11px',
-                      background: 'var(--card-elevated)',
-                      fontSize: 13,
+                      border: '1px solid rgba(44,48,46,0.1)',
+                      borderRadius: 999,
+                      padding: '10px 14px',
+                      background: '#faf9f5',
+                      fontSize: 13.5,
+                      outline: 'none',
                     }}
                   />
                   <button
                     type="submit"
                     style={{
                       border: 'none',
-                      background: 'var(--terracotta)',
-                      color: '#fff',
-                      borderRadius: 9,
-                      padding: '8px 14px',
+                      background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+                      color: '#1E211F',
+                      borderRadius: 999,
+                      padding: '0 18px',
                       fontWeight: 700,
-                      fontSize: 12.5,
+                      fontSize: 13,
+                      boxShadow: '0 4px 12px rgba(245,170,8,0.22)',
                     }}
                   >
-                    Request Entry
+                    Join
                   </button>
                 </div>
                 {joinFeedback && (
-                  <div style={{ fontSize: 11.5, color: 'var(--slate)', fontWeight: 600 }}>
+                  <div style={{ fontSize: 11.5, color: '#4E7C57', fontWeight: 600, paddingLeft: 4 }}>
                     {joinFeedback}
                   </div>
                 )}
-                <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                  For privacy, meeting counts and attendee lists stay completely hidden from non-members.
-                </div>
               </form>
             </>
           )}
@@ -405,36 +423,36 @@ export function RoomAccessModal({
                 setTab('join');
               }}
               style={{
-                background: 'var(--card)',
-                border: '1.5px solid var(--border)',
-                borderRadius: 14,
-                padding: 16,
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 12,
               }}
             >
               <div>
-                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>
-                  {isMeeting ? 'Private Meeting Title' : 'Co-Study Group Name'}
+                <label style={{ fontSize: 12, fontWeight: 600, color: '#73766E', display: 'block', marginBottom: 6, paddingLeft: 4 }}>
+                  Name
                 </label>
                 <input
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
+                  placeholder={isMeeting ? 'Meeting name' : 'Group name'}
                   style={{
                     width: '100%',
-                    border: '1.5px solid var(--border)',
-                    borderRadius: 10,
-                    padding: '9px 12px',
-                    background: 'var(--card-elevated)',
+                    border: '1px solid rgba(44, 48, 46, 0.08)',
+                    borderRadius: 999,
+                    padding: '11px 16px',
+                    background: '#fff',
+                    fontSize: 13.5,
+                    outline: 'none',
+                    boxShadow: '0 4px 12px rgba(44,48,46,0.04)',
                   }}
                 />
               </div>
 
               <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                 <div style={{ flex: 1, minWidth: 160 }}>
-                  <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>
-                    {isMeeting ? 'Max Committee Members' : 'Exact Chairs & People (Group Size)'}
+                  <label style={{ fontSize: 12, fontWeight: 600, color: '#73766E', display: 'block', marginBottom: 6, paddingLeft: 4 }}>
+                    Seats
                   </label>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                     {[2, 3, 4, 6].map((n) => (
@@ -443,12 +461,21 @@ export function RoomAccessModal({
                         key={n}
                         onClick={() => setCapacity(n)}
                         style={{
-                          padding: '7px 12px',
-                          borderRadius: 9,
-                          border: `1.5px solid ${capacity === n ? 'var(--slate)' : 'var(--border)'}`,
-                          background: capacity === n ? 'var(--slate)' : 'var(--card-elevated)',
-                          color: capacity === n ? '#fff' : 'var(--ink)',
+                          width: 40,
+                          height: 40,
+                          borderRadius: 999,
+                          border: capacity === n ? 'none' : '1px solid rgba(44,48,46,0.08)',
+                          background:
+                            capacity === n
+                              ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)'
+                              : '#fff',
+                          color: '#1E211F',
                           fontWeight: 700,
+                          fontSize: 13,
+                          boxShadow:
+                            capacity === n
+                              ? '0 4px 10px rgba(245,170,8,0.22)'
+                              : '0 2px 6px rgba(44,48,46,0.04)',
                         }}
                       >
                         {n}
@@ -461,12 +488,14 @@ export function RoomAccessModal({
                       value={capacity}
                       onChange={(e) => setCapacity(Math.max(2, Math.min(12, Number(e.target.value) || 2)))}
                       style={{
-                        width: 64,
-                        border: '1.5px solid var(--border)',
-                        borderRadius: 9,
-                        padding: '7px 8px',
-                        background: 'var(--card-elevated)',
+                        width: 58,
+                        height: 40,
+                        border: '1px solid rgba(44,48,46,0.08)',
+                        borderRadius: 999,
+                        background: '#fff',
                         textAlign: 'center',
+                        fontWeight: 700,
+                        outline: 'none',
                       }}
                     />
                   </div>
@@ -474,23 +503,26 @@ export function RoomAccessModal({
 
                 {!isMeeting && (
                   <div>
-                    <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>
-                      Booth / Table
+                    <label style={{ fontSize: 12, fontWeight: 600, color: '#73766E', display: 'block', marginBottom: 6, paddingLeft: 4 }}>
+                      Spot
                     </label>
                     <select
                       value={areaId}
                       onChange={(e) => setAreaId(e.target.value)}
                       style={{
-                        border: '1.5px solid var(--border)',
-                        borderRadius: 9,
-                        padding: '8px 10px',
-                        background: 'var(--card-elevated)',
+                        height: 40,
+                        border: '1px solid rgba(44,48,46,0.08)',
+                        borderRadius: 999,
+                        padding: '0 14px',
+                        background: '#fff',
+                        fontWeight: 600,
+                        outline: 'none',
                       }}
                     >
-                      <option value="costudy-table-1">Round Table 1 (dynamic ring)</option>
-                      <option value="costudy-table-2">Round Table 2 (dynamic ring)</option>
-                      <option value="costudy-booth-1">Diner Booth 1 (+extra chairs)</option>
-                      <option value="costudy-booth-2">Diner Booth 2 (+extra chairs)</option>
+                      <option value="costudy-table-1">Table 1</option>
+                      <option value="costudy-table-2">Table 2</option>
+                      <option value="costudy-booth-1">Booth 1</option>
+                      <option value="costudy-booth-2">Booth 2</option>
                     </select>
                   </div>
                 )}
@@ -499,16 +531,19 @@ export function RoomAccessModal({
               <button
                 type="submit"
                 style={{
-                  alignSelf: 'flex-end',
-                  background: isMeeting ? 'var(--slate)' : 'var(--sage)',
-                  color: '#fff',
+                  width: '100%',
+                  background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+                  color: '#1E211F',
                   border: 'none',
-                  borderRadius: 10,
-                  padding: '10px 18px',
+                  borderRadius: 999,
+                  height: 46,
                   fontWeight: 700,
+                  fontSize: 14,
+                  marginTop: 4,
+                  boxShadow: '0 8px 20px rgba(245,170,8,0.24)',
                 }}
               >
-                {isMeeting ? 'Create & Generate Invite Code' : `Place ${capacity} Chairs & Start Group`}
+                {isMeeting ? 'Create Meeting' : `Start Group (${capacity})`}
               </button>
             </form>
           )}
