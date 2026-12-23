@@ -3,6 +3,7 @@ package com.studyhub.app;
 import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -23,6 +24,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(StudyTimerNotificationPlugin.class);
         super.onCreate(savedInstanceState);
 
         // Clean light status & navigation bars with crisp dark icons (no edge-to-edge overlap)
@@ -39,7 +41,12 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     }
 
     private void ensureMediaPermissions() {
-        String[] wanted = { Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA };
+        List<String> wanted = new ArrayList<>();
+        wanted.add(Manifest.permission.RECORD_AUDIO);
+        wanted.add(Manifest.permission.CAMERA);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            wanted.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
         List<String> missing = new ArrayList<>();
         for (String perm : wanted) {
             if (ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED) {
@@ -49,6 +56,14 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
         if (!missing.isEmpty()) {
             ActivityCompat.requestPermissions(this, missing.toArray(new String[0]), REQ_MEDIA_PERMISSIONS);
         }
+    }
+
+    @Override
+    public void onDestroy() {
+        if (isFinishing()) {
+            StudyTimerNotificationPlugin.cancelNotification(this);
+        }
+        super.onDestroy();
     }
 
     @Override

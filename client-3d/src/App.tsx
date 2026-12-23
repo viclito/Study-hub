@@ -55,6 +55,10 @@ import {
   updateHallApi,
 } from './net/studyHubNet';
 import { signInWithGoogleNative, signOutGoogleNative } from './net/googleAuth';
+import {
+  clearStudyTimerNotification,
+  showStudyTimerNotification,
+} from './net/timerNotification';
 import { getCrowdSeatedSeatIds, MAX_LOBBY_CAPACITY } from './world/CrowdManager';
 import { CO_STUDY_AREAS, computeCoStudyChairs, createOverflowSeatForZone, OverflowSeatDef, SEATS } from './world/layout';
 import type { Client } from '@stomp/stompjs';
@@ -498,6 +502,7 @@ export default function App() {
   );
 
   const handleGoogleSignOut = useCallback(async () => {
+    clearStudyTimerNotification();
     stompClientRef.current?.deactivate();
     stompClientRef.current = null;
     clearAuthSession();
@@ -676,6 +681,24 @@ export default function App() {
         } catch {
           // Ignore storage errors
         }
+        const activeMeeting = activeMeetingIdRef.current !== null;
+        if (s.isSessionActive || activeMeeting) {
+          const isBreak = !activeMeeting && s.zone === 'LOUNGE';
+          const title = activeMeeting
+            ? 'bervic · Meeting'
+            : `bervic · ${ZONE_META[s.zone].shortLabel}`;
+          const text = activeMeeting
+            ? 'Meeting timer running'
+            : isBreak
+              ? 'Break timer running'
+              : 'Focus timer running';
+          const elapsedSec = activeMeeting
+            ? s.zoneSeconds.MEETING_ROOM || s.focusSeconds
+            : isBreak
+              ? s.breakSeconds
+              : s.focusSeconds;
+          showStudyTimerNotification(title, text, elapsedSec);
+        }
       } else if (document.visibilityState === 'visible' && hiddenAt) {
         const elapsed = Math.max(0, Math.floor((Date.now() - hiddenAt) / 1000));
         const wasHiddenAt = hiddenAt;
@@ -732,6 +755,48 @@ export default function App() {
     }, 1000);
     return () => window.clearInterval(id);
   }, [isSessionActive, zone]);
+
+  // Native Android live chronometer notification in the status/notification bar (no per-second bridge spam)
+  useEffect(() => {
+    const active = enteredLobby && authSession !== null && (isSessionActive || activeMeetingId !== null);
+    if (!active) {
+      clearStudyTimerNotification();
+      return;
+    }
+    const s = timerSnapshotRef.current;
+    const inMeeting = activeMeetingId !== null;
+    const isBreak = !inMeeting && zone === 'LOUNGE';
+    const title = inMeeting ? 'bervic · Meeting' : `bervic · ${ZONE_META[zone].shortLabel}`;
+    const text = inMeeting
+      ? 'Meeting timer running'
+      : isBreak
+        ? 'Break timer running'
+        : 'Focus timer running';
+    const elapsedSec = inMeeting
+      ? s.zoneSeconds.MEETING_ROOM || s.focusSeconds
+      : isBreak
+        ? s.breakSeconds
+        : s.focusSeconds;
+    showStudyTimerNotification(title, text, elapsedSec);
+  }, [enteredLobby, authSession?.user.id, isSessionActive, zone, activeMeetingId]);
+
+  // Mirror running timer in the desktop browser tab title when active
+  useEffect(() => {
+    const active = enteredLobby && authSession !== null && (isSessionActive || activeMeetingId !== null);
+    if (!active) {
+      document.title = 'bervic';
+      return;
+    }
+    const inMeeting = activeMeetingId !== null;
+    const isBreak = !inMeeting && zone === 'LOUNGE';
+    const label = inMeeting ? 'Meeting' : ZONE_META[zone].shortLabel;
+    const sec = inMeeting
+      ? zoneSeconds.MEETING_ROOM || focusSeconds
+      : isBreak
+        ? breakSeconds
+        : focusSeconds;
+    document.title = `${formatHms(sec)} · ${label} · bervic`;
+  }, [enteredLobby, authSession?.user.id, isSessionActive, activeMeetingId, zone, focusSeconds, breakSeconds, zoneSeconds.MEETING_ROOM]);
 
   // Configurable AFK / Presence Check-In (NEVER interrupts Exam Hall or Meetings)
   const isCheckInTracking =
