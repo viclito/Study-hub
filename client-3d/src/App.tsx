@@ -678,7 +678,7 @@ export default function App() {
 
   // Reset idle auto-seat timer whenever player manually moves or changes room
   const handleActivity = useCallback(() => {
-    setIdleInRoomSeconds(0);
+    setIdleInRoomSeconds((prev) => (prev === 0 ? prev : 0));
   }, []);
 
   useEffect(() => {

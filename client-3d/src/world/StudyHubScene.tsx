@@ -297,12 +297,59 @@ function PlayerRig({
   const lastNearId = useRef<string | null>(null);
   const lastSentAtRef = useRef(0);
   const lastSentKeyRef = useRef('');
+  const lastPoseSavedAtRef = useRef(0);
+  const lastPoseSavedKeyRef = useRef('');
+  const lastSeatScanAtRef = useRef(0);
+  const stuckFramesRef = useRef(0);
+  const desiredVecRef = useRef(new THREE.Vector3());
+  const diffVecRef = useRef(new THREE.Vector3());
   const promptedAtDoorRef = useRef(false);
   const pendingAutoSitRef = useRef<SeatSpot | null>(null);
   const lastActivityPingRef = useRef(0);
   const [isMoving, setIsMoving] = useState(false);
   const isMovingRef = useRef(false);
   const { camera } = useThree();
+
+  // Save pose reliably when app goes to background or closes (never every frame!)
+  useEffect(() => {
+    const flushPose = () => {
+      try {
+        window.localStorage.setItem(
+          'studyhub_last_pose_v1',
+          JSON.stringify({ x: pos.current.x, z: pos.current.z, yaw: yaw.current }),
+        );
+      } catch {
+        // Ignore storage errors
+      }
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flushPose();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      flushPose();
+    };
+  }, []);
+
+  // Precompute candidate seat list once per state change instead of allocating every frame
+  const candidateSeats = useMemo<SeatSpot[]>(
+    () => [
+      ...SEATS.filter((s) => s.zone !== 'CO_STUDY' && (s.zone !== 'MEETING_ROOM' || hasActiveMeeting)).map((s) => ({
+        ...s,
+        occupied: occupiedSeatIds.has(s.seatId) && seatedSpot?.seatId !== s.seatId,
+      })),
+      ...overflowSeats.map((o) => ({
+        ...o.seat,
+        occupied: occupiedSeatIds.has(o.seat.seatId) && seatedSpot?.seatId !== o.seat.seatId,
+      })),
+      ...dynamicCoStudySeats.map((s) => ({
+        ...s,
+        occupied: (Boolean(s.occupied) || occupiedSeatIds.has(s.seatId)) && seatedSpot?.seatId !== s.seatId,
+      })),
+    ],
+    [hasActiveMeeting, occupiedSeatIds, seatedSpot?.seatId, overflowSeats, dynamicCoStudySeats],
+  );
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => heldKeys.current.add(e.code);
@@ -400,21 +447,25 @@ function PlayerRig({
       const mag = Math.max(1, Math.hypot(dx, dz));
       const nx = dx / mag;
       const nz = dz / mag;
+      const prevX = pos.current.x;
+      const prevZ = pos.current.z;
       const resolved = resolveWallCollision(
-        pos.current.x + nx * speed * dt,
-        pos.current.z + nz * speed * dt,
+        prevX + nx * speed * dt,
+        prevZ + nz * speed * dt,
       );
       moving =
-        Math.hypot(resolved.x - pos.current.x, resolved.z - pos.current.z) > 1e-4;
+        Math.hypot(resolved.x - prevX, resolved.z - prevZ) > 1e-4;
       pos.current.x = resolved.x;
       pos.current.z = resolved.z;
       yaw.current = Math.atan2(nx, nz);
+      stuckFramesRef.current = 0;
     } else if (pathRef.current.length > 0) {
       const [tx, tz] = pathRef.current[0];
       const toX = tx - pos.current.x;
       const toZ = tz - pos.current.z;
       const dist = Math.hypot(toX, toZ);
       if (dist < 0.28) {
+        stuckFramesRef.current = 0;
         pathRef.current.shift();
         if (pathRef.current.length === 0 && pendingAutoSitRef.current && onAutoSitArrive) {
           const targetSeat = pendingAutoSitRef.current;
@@ -422,17 +473,35 @@ function PlayerRig({
           onAutoSitArrive(targetSeat);
         }
       } else {
+        const prevX = pos.current.x;
+        const prevZ = pos.current.z;
         const step = Math.min(dist, speed * dt);
         const nx = toX / dist;
         const nz = toZ / dist;
         const resolved = resolveWallCollision(
-          pos.current.x + nx * step,
-          pos.current.z + nz * step,
+          prevX + nx * step,
+          prevZ + nz * step,
         );
+        const movedDist = Math.hypot(resolved.x - prevX, resolved.z - prevZ);
         pos.current.x = resolved.x;
         pos.current.z = resolved.z;
         yaw.current = Math.atan2(nx, nz);
-        moving = true;
+        if (movedDist < 0.004) {
+          stuckFramesRef.current += 1;
+          if (stuckFramesRef.current >= 10) {
+            stuckFramesRef.current = 0;
+            pathRef.current.shift();
+            if (pathRef.current.length === 0 && pendingAutoSitRef.current && onAutoSitArrive) {
+              const targetSeat = pendingAutoSitRef.current;
+              pendingAutoSitRef.current = null;
+              onAutoSitArrive(targetSeat);
+            }
+          }
+          moving = false;
+        } else {
+          stuckFramesRef.current = 0;
+          moving = true;
+        }
       }
     }
 
@@ -504,10 +573,12 @@ function PlayerRig({
       groupRef.current.rotation.y = yaw.current;
     }
 
-    // Smooth camera chase keeping user's orbit offset
+    // Smooth camera chase reusing scratch vectors (zero per-frame GC allocations)
     if (controlsRef.current) {
-      const desired = new THREE.Vector3(pos.current.x, 1.0, pos.current.z);
-      const diff = desired.clone().sub(controlsRef.current.target).multiplyScalar(dt * 5.0);
+      const desired = desiredVecRef.current.set(pos.current.x, 1.0, pos.current.z);
+      const diff = diffVecRef.current
+        .subVectors(desired, controlsRef.current.target)
+        .multiplyScalar(Math.min(1, dt * 6.0));
       controlsRef.current.target.add(diff);
       camera.position.add(diff);
       controlsRef.current.update();
@@ -520,61 +591,55 @@ function PlayerRig({
       onZoneChange(zone);
     }
 
-    // Detect nearest actual 3D chair seat (static seats + dynamic Co-Study chairs!)
-    // Prioritize open chairs within reach so users can always see clearly whether they can sit.
-    let best: SeatSpot | null = null;
-    let bestDist = 1.9;
-    let bestOccupied = false;
-    const allSeats: SeatSpot[] = [
-      ...SEATS.filter((s) => s.zone !== 'CO_STUDY' && (s.zone !== 'MEETING_ROOM' || hasActiveMeeting)).map((s) => ({
-        ...s,
-        occupied: occupiedSeatIds.has(s.seatId) && seatedSpot?.seatId !== s.seatId,
-      })),
-      ...overflowSeats.map((o) => ({
-        ...o.seat,
-        occupied: occupiedSeatIds.has(o.seat.seatId) && seatedSpot?.seatId !== o.seat.seatId,
-      })),
-      ...dynamicCoStudySeats.map((s) => ({
-        ...s,
-        occupied: (Boolean(s.occupied) || occupiedSeatIds.has(s.seatId)) && seatedSpot?.seatId !== s.seatId,
-      })),
-    ];
-    for (const s of allSeats) {
-      const d = Math.hypot(s.position[0] - pos.current.x, s.position[2] - pos.current.z);
-      if (d > 1.9) continue;
-      const occ = Boolean(s.occupied);
-      if (!best || (bestOccupied && !occ) || (bestOccupied === occ && d < bestDist)) {
-        bestDist = d;
-        best = s;
-        bestOccupied = occ;
+    const nowPerf = performance.now();
+
+    // Throttle nearest-seat detection (~8 Hz) using memoized seat list to keep mobile frame times flat
+    if (nowPerf - lastSeatScanAtRef.current >= 120) {
+      lastSeatScanAtRef.current = nowPerf;
+      let best: SeatSpot | null = null;
+      let bestDist = 1.9;
+      let bestOccupied = false;
+      for (let i = 0; i < candidateSeats.length; i++) {
+        const s = candidateSeats[i];
+        const d = Math.hypot(s.position[0] - pos.current.x, s.position[2] - pos.current.z);
+        if (d > 1.9) continue;
+        const occ = Boolean(s.occupied);
+        if (!best || (bestOccupied && !occ) || (bestOccupied === occ && d < bestDist)) {
+          bestDist = d;
+          best = s;
+          bestOccupied = occ;
+        }
+      }
+      const nearId = best ? `${best.seatId}:${best.occupied ? '1' : '0'}` : null;
+      if (nearId !== lastNearId.current) {
+        lastNearId.current = nearId;
+        onNearSeatChange(best);
       }
     }
-    const nearId = best ? `${best.seatId}:${best.occupied ? '1' : '0'}` : null;
-    if (nearId !== lastNearId.current) {
-      lastNearId.current = nearId;
-      onNearSeatChange(best);
-    }
 
-    // Save last pose locally so closing & reopening the app restores exact room/spot
-    const poseKey = `${pos.current.x.toFixed(2)},${pos.current.z.toFixed(2)},${yaw.current.toFixed(2)}`;
-    if (poseKey !== lastSentKeyRef.current.split(',').slice(0, 3).join(',')) {
-      try {
-        window.localStorage.setItem(
-          'studyhub_last_pose_v1',
-          JSON.stringify({ x: pos.current.x, z: pos.current.z, yaw: yaw.current }),
-        );
-      } catch {
-        // Ignore storage errors
+    // Throttle localStorage pose writes to once every 1.5s (synchronous disk flush caused walking stutters!)
+    if (nowPerf - lastPoseSavedAtRef.current >= 1500) {
+      const poseKey = `${pos.current.x.toFixed(1)},${pos.current.z.toFixed(1)},${yaw.current.toFixed(1)}`;
+      if (poseKey !== lastPoseSavedKeyRef.current) {
+        lastPoseSavedAtRef.current = nowPerf;
+        lastPoseSavedKeyRef.current = poseKey;
+        try {
+          window.localStorage.setItem(
+            'studyhub_last_pose_v1',
+            JSON.stringify({ x: pos.current.x, z: pos.current.z, yaw: yaw.current }),
+          );
+        } catch {
+          // Ignore storage errors
+        }
       }
     }
 
     // Broadcast local position over STOMP at ~10 Hz when moving, or heartbeat every 2.5s
     if (onPlayerMove) {
-      const now = performance.now();
       const moveState: 'IDLE' | 'WALK' | 'SIT' = seatedSpot ? 'SIT' : moving ? 'WALK' : 'IDLE';
       const key = `${pos.current.x.toFixed(2)},${pos.current.z.toFixed(2)},${yaw.current.toFixed(2)},${moveState},${seatedSpot?.seatId ?? ''}`;
-      if ((key !== lastSentKeyRef.current && now - lastSentAtRef.current >= 100) || now - lastSentAtRef.current >= 2500) {
-        lastSentAtRef.current = now;
+      if ((key !== lastSentKeyRef.current && nowPerf - lastSentAtRef.current >= 100) || nowPerf - lastSentAtRef.current >= 2500) {
+        lastSentAtRef.current = nowPerf;
         lastSentKeyRef.current = key;
         onPlayerMove({
           x: pos.current.x,
@@ -599,14 +664,14 @@ function PlayerRig({
         maxDistance={46}
         maxPolarAngle={Math.PI / 2.25}
         minPolarAngle={0.28}
-        target={[0, 1.0, 10.5]}
+        target={[savedPose?.x ?? 0, 1.0, savedPose?.z ?? 10.5]}
       />
       {/* Active walking destination marker */}
       <mesh ref={targetMarkerRef} visible={false} rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[0.25, 0.36, 24]} />
         <meshBasicMaterial color="#3b6e8c" transparent opacity={0.75} />
       </mesh>
-      <group ref={groupRef} position={[0, 0, 10.5]}>
+      <group ref={groupRef} position={[savedPose?.x ?? 0, 0, savedPose?.z ?? 10.5]}>
         <Suspense fallback={null}>
           <Avatar3D
             config={avatarConfig}
