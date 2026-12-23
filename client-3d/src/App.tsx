@@ -386,7 +386,7 @@ export default function App() {
   const [examResults, setExamResults] = useState<ExamResultRecord[]>(() => loadExamResults());
   const [examPromptDuration, setExamPromptDuration] = useState<number | null>(null);
   const [dailyPlan, setDailyPlan] = useState<DailyStudyPlan | null>(() => loadTodayPlan());
-  const planPromptedRef = useRef(false);
+  const [planDoneToday, setPlanDoneToday] = useState<boolean>(() => Boolean(loadTodayPlan()));
   const prevZoneRef = useRef<ZoneType>(zone);
   const examSeatedAtRef = useRef<number | null>(null);
   const examSeatedSecondsRef = useRef<number>(0);
@@ -1242,19 +1242,6 @@ export default function App() {
     setIdleInRoomSeconds(0);
   }, [zone, seatedSpot]);
 
-  // Auto-prompt once per day for morning start time & daily study hours goal
-  useEffect(() => {
-    if (!enteredLobby || !authSession || planPromptedRef.current) return;
-    if (!loadTodayPlan()) {
-      planPromptedRef.current = true;
-      const t = window.setTimeout(() => {
-        setModal((cur) => cur ?? 'plan');
-      }, 900);
-      return () => window.clearTimeout(t);
-    }
-    planPromptedRef.current = true;
-  }, [enteredLobby, authSession]);
-
   // Ensure native Android morning wake-up alarm stays synced with saved plan
   useEffect(() => {
     const plan = dailyPlan ?? loadDailyPlan();
@@ -1670,6 +1657,39 @@ export default function App() {
           return res;
         }}
         onSignOut={handleGoogleSignOut}
+      />
+    );
+  }
+
+  // Step 3: Sign-In -> Lobby Hub -> Daily Study Plan page -> 3D Lobby (once per day)
+  if (!planDoneToday) {
+    return (
+      <DailyPlanModal
+        asPage
+        existingPlan={dailyPlan}
+        focusSeconds={focusSeconds}
+        onSave={(saved) => {
+          setDailyPlan(saved);
+          setPlanDoneToday(true);
+          const wakeText =
+            saved.wakeMode === 'off'
+              ? 'Morning alarm off'
+              : saved.wakeMode === 'notification'
+                ? `Popup at ${formatTime12h(saved.startTime)}`
+                : `Alarm at ${formatTime12h(saved.startTime)}`;
+          showToast(`Saved: ${saved.goalHours}h goal · ${wakeText}`);
+        }}
+        onSkip={() => {
+          const last = dailyPlan ?? loadDailyPlan();
+          saveDailyPlan({
+            startTime: last?.startTime ?? '06:00',
+            goalHours: last?.goalHours ?? 6,
+            wakeMode: last?.wakeMode ?? 'alarm',
+            busyBlocks: last?.busyBlocks ?? [],
+            skipped: true,
+          });
+          setPlanDoneToday(true);
+        }}
       />
     );
   }

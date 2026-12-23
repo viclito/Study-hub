@@ -198,6 +198,7 @@ const QUICK_HOURS = [2, 4, 6, 8, 10, 12];
 interface DailyPlanModalProps {
   existingPlan: DailyStudyPlan | null;
   focusSeconds: number;
+  asPage?: boolean;
   onSave: (plan: DailyStudyPlan) => void;
   onSkip: () => void;
 }
@@ -205,6 +206,7 @@ interface DailyPlanModalProps {
 export function DailyPlanModal({
   existingPlan,
   focusSeconds,
+  asPage = false,
   onSave,
   onSkip,
 }: DailyPlanModalProps) {
@@ -278,24 +280,40 @@ export function DailyPlanModal({
 
   return (
     <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(30, 33, 31, 0.42)',
-        backdropFilter: 'blur(5px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 70,
-        padding: 14,
-      }}
+      style={
+        asPage
+          ? {
+              width: '100%',
+              height: '100%',
+              overflowY: 'auto',
+              overflowX: 'hidden',
+              background:
+                'radial-gradient(115% 65% at 12% 0%, #f1e6b8 0%, rgba(241,230,184,0) 60%), radial-gradient(105% 70% at 92% 4%, #dceadf 0%, rgba(220,234,223,0) 58%), linear-gradient(180deg, #f4f1e6 0%, #eceee8 52%, #e6ebe3 100%)',
+              display: 'flex',
+              alignItems: 'flex-start',
+              justifyContent: 'center',
+              padding: '18px 14px 28px',
+            }
+          : {
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(30, 33, 31, 0.42)',
+              backdropFilter: 'blur(5px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 70,
+              padding: 14,
+            }
+      }
     >
       <form
         onSubmit={handleSubmit}
         style={{
           width: 'min(440px, 100%)',
-          maxHeight: '88dvh',
-          overflowY: 'auto',
+          maxHeight: asPage ? undefined : '88dvh',
+          overflowY: asPage ? undefined : 'auto',
+          margin: asPage ? 'auto 0' : undefined,
           background:
             'radial-gradient(115% 65% at 12% 0%, #f1e6b8 0%, rgba(241,230,184,0) 60%), radial-gradient(105% 70% at 92% 4%, #dceadf 0%, rgba(220,234,223,0) 58%), linear-gradient(180deg, #f4f1e6 0%, #eceee8 52%, #e6ebe3 100%)',
           border: '1px solid rgba(44, 48, 46, 0.08)',
@@ -304,7 +322,7 @@ export function DailyPlanModal({
           display: 'flex',
           flexDirection: 'column',
           gap: 12,
-          boxShadow: '0 20px 50px rgba(30, 33, 31, 0.2)',
+          boxShadow: asPage ? '0 10px 30px rgba(30, 33, 31, 0.08)' : '0 20px 50px rgba(30, 33, 31, 0.2)',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -816,7 +834,7 @@ export function DailyPlanModal({
               cursor: 'pointer',
             }}
           >
-            Save Plan
+            {asPage ? 'Save & Enter Lobby' : 'Save Plan'}
           </button>
         </div>
       </form>
