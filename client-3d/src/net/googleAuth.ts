@@ -8,6 +8,14 @@ export function isGoogleAuthConfigured(): boolean {
   return Boolean(GOOGLE_WEB_CLIENT_ID);
 }
 
+export async function signOutGoogleNative(): Promise<void> {
+  try {
+    await SocialLogin.logout({ provider: 'google' });
+  } catch {
+    // Ignore if already signed out or on web
+  }
+}
+
 export async function signInWithGoogleNative(): Promise<string> {
   if (!GOOGLE_WEB_CLIENT_ID) {
     throw new Error('Google Web Client ID is not configured in this build.');

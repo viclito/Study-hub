@@ -21,6 +21,7 @@ import { VirtualJoystick } from './components/VirtualJoystick';
 import {
   archiveHallApi,
   AuthSession,
+  clearAuthSession,
   connectStudyHubStomp,
   createHallApi,
   dtoToHallSettings,
@@ -33,7 +34,7 @@ import {
   saveAvatarApi,
   updateHallApi,
 } from './net/studyHubNet';
-import { signInWithGoogleNative } from './net/googleAuth';
+import { signInWithGoogleNative, signOutGoogleNative } from './net/googleAuth';
 import { getCrowdSeatedSeatIds, MAX_LOBBY_CAPACITY } from './world/CrowdManager';
 import { CO_STUDY_AREAS, computeCoStudyChairs, createOverflowSeatForZone, OverflowSeatDef, SEATS } from './world/layout';
 import type { Client } from '@stomp/stompjs';
@@ -396,6 +397,18 @@ export default function App() {
     },
     [halls],
   );
+
+  const handleGoogleSignOut = useCallback(async () => {
+    stompClientRef.current?.deactivate();
+    stompClientRef.current = null;
+    clearAuthSession();
+    await signOutGoogleNative();
+    setAuthSession(null);
+    setLivePeers([]);
+    livePeersMapRef.current.clear();
+    setStompStatus('offline');
+    setAuthError(null);
+  }, []);
 
   const handleGoogleSignIn = useCallback(async () => {
     setAuthBusy(true);
@@ -1111,6 +1124,22 @@ export default function App() {
                 >
                   + Lobbies / Invite
                 </button>
+                {authSession && (
+                  <button
+                    onClick={handleGoogleSignOut}
+                    style={{
+                      border: '1px solid var(--danger)',
+                      background: 'rgba(196,78,72,0.1)',
+                      color: 'var(--danger)',
+                      borderRadius: 6,
+                      padding: '2px 8px',
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                    }}
+                  >
+                    Sign out
+                  </button>
+                )}
               </div>
             </div>
           )}
