@@ -27,6 +27,20 @@ interface StudyTimerNotificationNative {
     soundId: CheckInSoundId;
   }): Promise<{ scheduled?: boolean }>;
   cancelCheckIn(): Promise<void>;
+  scheduleMorningAlarm(options: {
+    hour: number;
+    minute: number;
+    goalHours: number;
+    mode: 'alarm' | 'notification';
+    soundId: CheckInSoundId;
+    enabled: boolean;
+  }): Promise<{ scheduled?: boolean }>;
+  cancelMorningAlarm(): Promise<void>;
+  syncEveningGoal(options: {
+    goalHours: number;
+    focusSeconds: number;
+    enabled: boolean;
+  }): Promise<void>;
   previewSound(options: { alertMode: CheckInAlertMode; soundId: CheckInSoundId }): Promise<void>;
   playAlarmAlert(options: { alertMode: CheckInAlertMode; soundId: CheckInSoundId }): Promise<void>;
   stopAlarmSound(): Promise<void>;
@@ -80,6 +94,32 @@ export function scheduleCheckInAlarm(
 export function cancelCheckInAlarm(): void {
   if (!Capacitor.isNativePlatform()) return;
   nativeTimer.cancelCheckIn().catch(() => {});
+}
+
+export function scheduleMorningStudyAlarm(options: {
+  hour: number;
+  minute: number;
+  goalHours: number;
+  mode: 'alarm' | 'notification';
+  soundId: CheckInSoundId;
+  enabled: boolean;
+}): void {
+  if (!Capacitor.isNativePlatform()) return;
+  nativeTimer.scheduleMorningAlarm(options).catch(() => {});
+}
+
+export function cancelMorningStudyAlarm(): void {
+  if (!Capacitor.isNativePlatform()) return;
+  nativeTimer.cancelMorningAlarm().catch(() => {});
+}
+
+export function syncEveningGoalReminder(options: {
+  goalHours: number;
+  focusSeconds: number;
+  enabled: boolean;
+}): void {
+  if (!Capacitor.isNativePlatform()) return;
+  nativeTimer.syncEveningGoal(options).catch(() => {});
 }
 
 export function previewNativeSound(alertMode: CheckInAlertMode, soundId: CheckInSoundId): boolean {

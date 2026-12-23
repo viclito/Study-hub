@@ -28,6 +28,14 @@
             android:name=".CheckInAlarmReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".MorningAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".EveningGoalReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

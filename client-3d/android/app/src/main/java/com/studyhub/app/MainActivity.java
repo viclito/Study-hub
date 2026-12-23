@@ -36,6 +36,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     public void onResume() {
         super.onResume();
         applyLightSystemBars();
+        MorningAlarmReceiver.onAppOpened(this);
     }
 
     @Override

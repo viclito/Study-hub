@@ -293,6 +293,46 @@ public class StudyTimerNotificationPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void scheduleMorningAlarm(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            call.resolve();
+            return;
+        }
+        int hour = call.getInt("hour", 6);
+        int minute = call.getInt("minute", 0);
+        double goalHours = call.getDouble("goalHours", 6.0);
+        String mode = call.getString("mode", "alarm");
+        String soundId = call.getString("soundId", "focus_pulse");
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", true));
+        MorningAlarmReceiver.saveAndSchedule(context, hour, minute, goalHours, mode, soundId, enabled);
+        JSObject ret = new JSObject();
+        ret.put("scheduled", enabled);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void cancelMorningAlarm(PluginCall call) {
+        Context context = getContext();
+        if (context != null) {
+            MorningAlarmReceiver.saveAndSchedule(context, 6, 0, 6.0, "alarm", "focus_pulse", false);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void syncEveningGoal(PluginCall call) {
+        Context context = getContext();
+        if (context != null) {
+            double goalHours = call.getDouble("goalHours", 0.0);
+            int focusSeconds = call.getInt("focusSeconds", 0);
+            boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", true));
+            EveningGoalReceiver.syncGoal(context, goalHours, focusSeconds, enabled);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
     public void consumeBackgroundCheckInState(PluginCall call) {
         Context context = getContext();
         JSObject ret = new JSObject();

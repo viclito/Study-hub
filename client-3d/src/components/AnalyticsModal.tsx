@@ -73,6 +73,7 @@ interface AnalyticsModalProps {
   breakSeconds: number;
   zoneSeconds: Record<ZoneType, number>;
   helperPoints: number;
+  goalHours?: number;
   examResults: ExamResultRecord[];
   onAddExam: () => void;
   onDeleteExam: (id: string) => void;
@@ -84,6 +85,7 @@ export function AnalyticsModal({
   breakSeconds,
   zoneSeconds,
   helperPoints,
+  goalHours = 0,
   examResults,
   onAddExam,
   onDeleteExam,
@@ -423,6 +425,64 @@ export function AnalyticsModal({
             </div>
           ))}
         </div>
+
+        {/* Daily Goal Progress */}
+        {goalHours > 0 && (() => {
+          const goalSec = goalHours * 3600;
+          const pct = Math.min(100, Math.round((focusSeconds / goalSec) * 100));
+          const remSec = Math.max(0, Math.round(goalSec - focusSeconds));
+          return (
+            <div
+              style={{
+                background: '#fff',
+                border: '1px solid rgba(44, 48, 46, 0.06)',
+                borderRadius: 16,
+                padding: '10px 14px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+                boxShadow: '0 4px 12px rgba(44,48,46,0.04)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: '#4E7C57' }}>
+                  Daily Goal · {pct}%
+                </span>
+                <span className="mono-timer" style={{ fontSize: 11.5, color: '#1E211F' }}>
+                  {formatHms(focusSeconds)} / {goalHours}h
+                </span>
+              </div>
+              <div style={{ height: 7, borderRadius: 999, background: 'rgba(44,48,46,0.08)', overflow: 'hidden' }}>
+                <div
+                  style={{
+                    height: '100%',
+                    width: `${Math.max(focusSeconds > 0 ? 3 : 0, pct)}%`,
+                    borderRadius: 999,
+                    background: pct >= 100 ? '#5D8A66' : 'linear-gradient(90deg, #FFC424 0%, #F5AA08 100%)',
+                  }}
+                />
+              </div>
+              <div style={{ fontSize: 11, fontWeight: 600, color: pct >= 100 ? '#4E7C57' : '#6B6E6B' }}>
+                {pct >= 100
+                  ? 'Goal completed today!'
+                  : (() => {
+                      const deadline = new Date();
+                      deadline.setHours(22, 0, 0, 0);
+                      const latestStart = deadline.getTime() - remSec * 1000;
+                      if (Date.now() >= deadline.getTime()) {
+                        return `${formatShortDuration(remSec)} remaining`;
+                      }
+                      if (latestStart <= Date.now()) {
+                        return `${formatShortDuration(remSec)} left · behind 10 PM pace`;
+                      }
+                      const d = new Date(latestStart);
+                      const timeStr = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+                      return `${formatShortDuration(remSec)} left · resume by ${timeStr} for 10 PM`;
+                    })()}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Productivity Highlights */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
+  CalendarClock,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -30,6 +31,14 @@ import {
   isCheckInEligibleZone,
   startCheckInAlert,
 } from './components/CheckInModal';
+import {
+  DailyPlanModal,
+  DailyStudyPlan,
+  formatTime12h,
+  loadDailyPlan,
+  loadTodayPlan,
+  saveDailyPlan,
+} from './components/DailyPlanModal';
 import { DoubtWhiteboardModal } from './components/DoubtWhiteboardModal';
 import {
   deleteExamResult,
@@ -72,15 +81,18 @@ import {
 } from './net/statsSync';
 import {
   cancelCheckInAlarm,
+  cancelMorningStudyAlarm,
   CheckInAlertMode,
   CheckInSoundId,
   clearStudyTimerNotification,
   consumeBackgroundCheckInState,
   requestWebNotificationPermission,
   scheduleCheckInAlarm,
+  scheduleMorningStudyAlarm,
   showStudyTimerNotification,
   showWebCheckInNotification,
   stopNativeAlarmSound,
+  syncEveningGoalReminder,
 } from './net/timerNotification';
 import { getCrowdSeatedSeatIds, MAX_LOBBY_CAPACITY } from './world/CrowdManager';
 import { CO_STUDY_AREAS, computeCoStudyChairs, createOverflowSeatForZone, OverflowSeatDef, SEATS } from './world/layout';
@@ -334,7 +346,7 @@ export default function App() {
     return DEFAULT_AVATAR;
   });
   const [modal, setModal] = useState<
-    'doubt' | 'meeting-board' | 'meeting-access' | 'costudy-access' | 'stats' | 'avatar' | 'lecturer' | 'lobbies' | 'checkin' | null
+    'doubt' | 'meeting-board' | 'meeting-access' | 'costudy-access' | 'stats' | 'avatar' | 'lecturer' | 'lobbies' | 'checkin' | 'plan' | null
   >(null);
   const [navMenu, setNavMenu] = useState<'rooms' | 'tools' | 'joystick' | null>(null);
   const [checkInMinutes, setCheckInMinutes] = useState<number>(() => {
@@ -373,6 +385,8 @@ export default function App() {
   const [awayPausedZone, setAwayPausedZone] = useState<ZoneType | null>(null);
   const [examResults, setExamResults] = useState<ExamResultRecord[]>(() => loadExamResults());
   const [examPromptDuration, setExamPromptDuration] = useState<number | null>(null);
+  const [dailyPlan, setDailyPlan] = useState<DailyStudyPlan | null>(() => loadTodayPlan());
+  const planPromptedRef = useRef(false);
   const prevZoneRef = useRef<ZoneType>(zone);
   const examSeatedAtRef = useRef<number | null>(null);
   const examSeatedSecondsRef = useRef<number>(0);
@@ -1225,6 +1239,55 @@ export default function App() {
   useEffect(() => {
     setIdleInRoomSeconds(0);
   }, [zone, seatedSpot]);
+
+  // Auto-prompt once per day for morning start time & daily study hours goal
+  useEffect(() => {
+    if (!enteredLobby || !authSession || planPromptedRef.current) return;
+    if (!loadTodayPlan()) {
+      planPromptedRef.current = true;
+      const t = window.setTimeout(() => {
+        setModal((cur) => cur ?? 'plan');
+      }, 900);
+      return () => window.clearTimeout(t);
+    }
+    planPromptedRef.current = true;
+  }, [enteredLobby, authSession]);
+
+  // Ensure native Android morning wake-up alarm stays synced with saved plan
+  useEffect(() => {
+    const plan = dailyPlan ?? loadDailyPlan();
+    if (!plan) return;
+    const mode = plan.wakeMode ?? 'alarm';
+    if (mode === 'off') {
+      cancelMorningStudyAlarm();
+      return;
+    }
+    const [hStr, mStr] = plan.startTime.split(':');
+    const hour = Math.max(0, Math.min(23, Number(hStr) || 6));
+    const minute = Math.max(0, Math.min(59, Number(mStr) || 0));
+    scheduleMorningStudyAlarm({
+      hour,
+      minute,
+      goalHours: plan.goalHours,
+      mode,
+      soundId: checkInSoundId,
+      enabled: true,
+    });
+  }, [dailyPlan, checkInSoundId]);
+
+  // Sync 9:00 PM reminder (1 hr before 10:00 PM) whenever daily goal or focus progress updates
+  useEffect(() => {
+    const plan = dailyPlan ?? loadDailyPlan();
+    if (!plan || plan.goalHours <= 0 || plan.wakeMode === 'off') {
+      syncEveningGoalReminder({ goalHours: 0, focusSeconds: 0, enabled: false });
+      return;
+    }
+    syncEveningGoalReminder({
+      goalHours: plan.goalHours,
+      focusSeconds: timerSnapshotRef.current.focusSeconds,
+      enabled: true,
+    });
+  }, [dailyPlan, Math.floor(focusSeconds / 60)]);
 
   // Track exact time seated inside Exam Hall (accumulates across stand-up / re-sit in same visit)
   useEffect(() => {
@@ -2136,6 +2199,26 @@ export default function App() {
             >
               <Clock size={15} /> Check-in
             </button>
+            <button
+              onClick={() => {
+                setModal('plan');
+                setNavMenu(null);
+              }}
+              style={{
+                border: '1px solid rgba(93,138,102,0.4)',
+                borderRadius: 10,
+                padding: '9px 14px',
+                fontSize: 12.5,
+                fontWeight: 700,
+                color: '#4E7C57',
+                background: 'rgba(93,138,102,0.12)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <CalendarClock size={15} /> Plan
+            </button>
           </div>
         )}
 
@@ -2483,6 +2566,7 @@ export default function App() {
           breakSeconds={breakSeconds}
           zoneSeconds={zoneSeconds}
           helperPoints={helperPoints}
+          goalHours={dailyPlan?.goalHours ?? loadDailyPlan()?.goalHours ?? 0}
           examResults={examResults}
           onAddExam={() => {
             setModal(null);
@@ -2530,6 +2614,34 @@ export default function App() {
           onSelectAlertMode={handleSelectCheckInAlertMode}
           onSelectSound={handleSelectCheckInSound}
           onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === 'plan' && (
+        <DailyPlanModal
+          existingPlan={dailyPlan}
+          focusSeconds={focusSeconds}
+          onSave={(saved) => {
+            setDailyPlan(saved);
+            setModal(null);
+            const wakeText =
+              saved.wakeMode === 'off'
+                ? 'Morning alarm off'
+                : saved.wakeMode === 'notification'
+                  ? `Popup at ${formatTime12h(saved.startTime)}`
+                  : `Alarm at ${formatTime12h(saved.startTime)}`;
+            showToast(`Saved: ${saved.goalHours}h goal · ${wakeText}`);
+          }}
+          onSkip={() => {
+            const last = dailyPlan ?? loadDailyPlan();
+            saveDailyPlan({
+              startTime: last?.startTime ?? '06:00',
+              goalHours: last?.goalHours ?? 6,
+              wakeMode: last?.wakeMode ?? 'alarm',
+              skipped: true,
+            });
+            setModal(null);
+          }}
         />
       )}
 
