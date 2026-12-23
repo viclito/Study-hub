@@ -1,5 +1,25 @@
-import { BellOff, BellRing, Check, Clock, Coffee, Play, Smartphone, Volume2, X } from 'lucide-react';
-import { CheckInAlertMode } from '../net/timerNotification';
+import { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  BellOff,
+  BellRing,
+  Check,
+  Clock,
+  Coffee,
+  Play,
+  Smartphone,
+  Volume2,
+  X,
+} from 'lucide-react';
+import {
+  CHECK_IN_SOUNDS,
+  CheckInAlertMode,
+  CheckInSoundId,
+  getDeviceVolumeStatus,
+  openDeviceVolumePanel,
+  previewNativeSound,
+  VolumeStatus,
+} from '../net/timerNotification';
 import { ZONE_META, ZoneType } from '../world/types';
 
 export const CHECK_IN_OPTIONS: { label: string; minutes: number }[] = [
@@ -11,15 +31,16 @@ export const CHECK_IN_OPTIONS: { label: string; minutes: number }[] = [
   { label: 'Off', minutes: 0 },
 ];
 
-export const ALERT_MODE_OPTIONS: { id: CheckInAlertMode; label: string }[] = [
-  { id: 'alarm', label: 'Alarm' },
-  { id: 'sound', label: 'Sound' },
-  { id: 'vibrate', label: 'Vibrate' },
-  { id: 'silent', label: 'Silent' },
+export const ALERT_MODE_OPTIONS: { id: CheckInAlertMode; label: string; hint: string }[] = [
+  { id: 'alarm', label: 'Alarm', hint: 'Loops + vibrate' },
+  { id: 'sound', label: 'Sound', hint: 'Single chime' },
+  { id: 'vibrate', label: 'Vibrate', hint: 'Quiet library' },
+  { id: 'silent', label: 'Silent', hint: 'Banner only' },
 ];
 
 export const DEFAULT_CHECK_IN_MINUTES = 30;
 export const DEFAULT_ALERT_MODE: CheckInAlertMode = 'alarm';
+export const DEFAULT_SOUND_ID: CheckInSoundId = 'focus_pulse';
 export const CHECK_IN_RESPONSE_SECONDS = 60;
 
 export function isCheckInEligibleZone(zone: ZoneType, activeMeetingId: string | null): boolean {
@@ -45,7 +66,65 @@ function formatCountdown(sec: number): string {
   return m > 0 ? `${m}m ${String(rem).padStart(2, '0')}s` : `${rem}s`;
 }
 
-export function playCheckInChime(mode: CheckInAlertMode = 'alarm'): void {
+function playWebAudioTone(soundId: CheckInSoundId, isAlarm: boolean): void {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    const seq: { f: number; d: number; t: number; type: OscillatorType }[] =
+      soundId === 'focus_pulse'
+        ? [
+            { f: 784, d: 0.2, t: 0, type: 'triangle' },
+            { f: 1046.5, d: 0.22, t: 0.24, type: 'triangle' },
+            { f: 784, d: 0.2, t: 0.56, type: 'triangle' },
+            { f: 1046.5, d: 0.26, t: 0.8, type: 'triangle' },
+          ]
+        : soundId === 'classic_bell'
+          ? [
+              { f: 880, d: 0.35, t: 0, type: 'sine' },
+              { f: 1174.66, d: 0.45, t: 0.28, type: 'sine' },
+            ]
+          : soundId === 'morning_marimba'
+            ? [
+                { f: 523.25, d: 0.2, t: 0, type: 'sine' },
+                { f: 659.25, d: 0.2, t: 0.16, type: 'sine' },
+                { f: 783.99, d: 0.2, t: 0.32, type: 'sine' },
+                { f: 1046.5, d: 0.36, t: 0.48, type: 'sine' },
+              ]
+            : [
+                { f: 523.25, d: 0.35, t: 0, type: 'sine' },
+                { f: 659.25, d: 0.45, t: 0.26, type: 'sine' },
+              ];
+
+    const peak = isAlarm ? 0.2 : 0.12;
+    seq.forEach((n) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = n.type;
+      osc.frequency.setValueAtTime(n.f, now + n.t);
+      gain.gain.setValueAtTime(0.0001, now + n.t);
+      gain.gain.exponentialRampToValueAtTime(peak, now + n.t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + n.t + n.d);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + n.t);
+      osc.stop(now + n.t + n.d + 0.02);
+    });
+
+    window.setTimeout(() => ctx.close().catch(() => {}), 1500);
+  } catch {
+    // Ignore blocked audio context
+  }
+}
+
+export function playCheckInChime(
+  mode: CheckInAlertMode = 'alarm',
+  soundId: CheckInSoundId = 'focus_pulse',
+): void {
   if (mode === 'silent') return;
   try {
     if (
@@ -53,38 +132,14 @@ export function playCheckInChime(mode: CheckInAlertMode = 'alarm'): void {
       typeof navigator !== 'undefined' &&
       typeof navigator.vibrate === 'function'
     ) {
-      navigator.vibrate(mode === 'alarm' ? [260, 120, 260, 120, 260] : [180, 100, 180]);
+      navigator.vibrate(mode === 'alarm' ? [300, 140, 300, 140, 300] : [180, 100, 180]);
     }
     if (mode === 'vibrate') return;
-
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    const notes = mode === 'alarm' ? [659.25, 880, 659.25, 880] : [587.33, 880];
-    const peak = mode === 'alarm' ? 0.2 : 0.11;
-    const spacing = mode === 'alarm' ? 0.22 : 0.16;
-
-    notes.forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = mode === 'alarm' ? 'triangle' : 'sine';
-      osc.frequency.setValueAtTime(freq, now + i * spacing);
-      gain.gain.setValueAtTime(0.0001, now + i * spacing);
-      gain.gain.exponentialRampToValueAtTime(peak, now + i * spacing + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + i * spacing + 0.28);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + i * spacing);
-      osc.stop(now + i * spacing + 0.3);
-    });
-    window.setTimeout(() => {
-      ctx.close().catch(() => {});
-    }, 1500);
+    if (!previewNativeSound(mode, soundId)) {
+      playWebAudioTone(soundId, mode === 'alarm');
+    }
   } catch {
-    // Audio may be blocked until user interaction
+    // Ignore audio errors
   }
 }
 
@@ -99,22 +154,56 @@ const MODAL_SURFACE = {
 interface CheckInSettingsModalProps {
   intervalMinutes: number;
   alertMode: CheckInAlertMode;
+  soundId: CheckInSoundId;
   isTracking: boolean;
   secondsUntilNext: number;
   onSelectInterval: (minutes: number) => void;
   onSelectAlertMode: (mode: CheckInAlertMode) => void;
+  onSelectSound: (sound: CheckInSoundId) => void;
   onClose: () => void;
 }
 
 export function CheckInSettingsModal({
   intervalMinutes,
   alertMode,
+  soundId,
   isTracking,
   secondsUntilNext,
   onSelectInterval,
   onSelectAlertMode,
+  onSelectSound,
   onClose,
 }: CheckInSettingsModalProps) {
+  const [volStatus, setVolStatus] = useState<VolumeStatus | null>(null);
+
+  const refreshVolume = () => {
+    getDeviceVolumeStatus().then((s) => {
+      if (s) setVolStatus(s);
+    });
+  };
+
+  useEffect(() => {
+    refreshVolume();
+    const id = window.setInterval(refreshVolume, 2000);
+    return () => window.clearInterval(id);
+  }, [alertMode, intervalMinutes]);
+
+  const showLowVolumeWarning =
+    intervalMinutes > 0 &&
+    volStatus !== null &&
+    ((alertMode === 'alarm' && volStatus.alarmPercent < 30) ||
+      (alertMode === 'sound' && (volStatus.notificationPercent < 30 || volStatus.isSilentMode)));
+
+  const lowVolText =
+    alertMode === 'alarm'
+      ? `Phone alarm volume is low (${volStatus?.alarmPercent ?? 0}%)`
+      : volStatus?.isSilentMode
+        ? 'Phone is on Silent/Vibrate mode'
+        : `Notification volume is low (${volStatus?.notificationPercent ?? 0}%)`;
+
+  const selectedSoundLabel =
+    CHECK_IN_SOUNDS.find((s) => s.id === soundId)?.label ?? 'Urgent Pulse';
+
   return (
     <div
       style={{
@@ -132,11 +221,13 @@ export function CheckInSettingsModal({
       <div
         style={{
           ...MODAL_SURFACE,
-          width: 'min(420px, 100%)',
+          width: 'min(430px, 100%)',
+          maxHeight: '88dvh',
+          overflowY: 'auto',
           padding: 18,
           display: 'flex',
           flexDirection: 'column',
-          gap: 14,
+          gap: 12,
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -178,6 +269,43 @@ export function CheckInSettingsModal({
           </button>
         </div>
 
+        {/* Low volume alert banner */}
+        {showLowVolumeWarning && (
+          <div
+            style={{
+              background: 'rgba(255, 244, 214, 0.96)',
+              border: '1.5px solid #F5AA08',
+              borderRadius: 16,
+              padding: '9px 12px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+            }}
+          >
+            <AlertTriangle size={16} color="#B87D00" style={{ flexShrink: 0 }} />
+            <span style={{ flex: 1, fontSize: 12, fontWeight: 700, color: '#6E4C00' }}>
+              {lowVolText}
+            </span>
+            <button
+              onClick={() => openDeviceVolumePanel(alertMode)}
+              style={{
+                border: 'none',
+                borderRadius: 999,
+                padding: '6px 11px',
+                fontSize: 11.5,
+                fontWeight: 800,
+                background: '#F5AA08',
+                color: '#1E211F',
+                cursor: 'pointer',
+                flexShrink: 0,
+              }}
+            >
+              Turn up
+            </button>
+          </div>
+        )}
+
+        {/* Interval selector */}
         <div
           style={{
             background: '#fff',
@@ -185,7 +313,7 @@ export function CheckInSettingsModal({
             padding: 14,
             display: 'flex',
             flexDirection: 'column',
-            gap: 12,
+            gap: 10,
             boxShadow: '0 4px 14px rgba(30,33,31,0.04)',
           }}
         >
@@ -193,7 +321,7 @@ export function CheckInSettingsModal({
             <span style={{ fontSize: 12.5, fontWeight: 700, color: '#575B54' }}>Check every</span>
             <span
               style={{
-                fontSize: 11.5,
+                fontSize: 11,
                 fontWeight: 700,
                 padding: '3px 9px',
                 borderRadius: 999,
@@ -205,27 +333,24 @@ export function CheckInSettingsModal({
                 ? 'Disabled'
                 : isTracking
                   ? `Next in ${formatCountdown(secondsUntilNext)}`
-                  : 'Paused in Exam & Meetings'}
+                  : 'Off in Exam & Meetings'}
             </span>
           </div>
 
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-              gap: 8,
-            }}
-          >
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
             {CHECK_IN_OPTIONS.map((opt) => {
               const selected = opt.minutes === intervalMinutes;
               return (
                 <button
                   key={opt.minutes}
-                  onClick={() => onSelectInterval(opt.minutes)}
+                  onClick={() => {
+                    onSelectInterval(opt.minutes);
+                    refreshVolume();
+                  }}
                   style={{
                     border: selected ? '1.5px solid #F5AA08' : '1px solid rgba(44,48,46,0.1)',
                     borderRadius: 999,
-                    padding: '10px 8px',
+                    padding: '9px 8px',
                     fontSize: 13,
                     fontWeight: 700,
                     cursor: 'pointer',
@@ -243,7 +368,7 @@ export function CheckInSettingsModal({
           </div>
         </div>
 
-        {/* Alarm / Alert style */}
+        {/* Alert mode selector */}
         <div
           style={{
             background: '#fff',
@@ -256,13 +381,7 @@ export function CheckInSettingsModal({
           }}
         >
           <span style={{ fontSize: 12.5, fontWeight: 700, color: '#575B54' }}>Alert style</span>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-              gap: 8,
-            }}
-          >
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
             {ALERT_MODE_OPTIONS.map((opt) => {
               const selected = opt.id === alertMode;
               const Icon =
@@ -278,32 +397,87 @@ export function CheckInSettingsModal({
                   key={opt.id}
                   onClick={() => {
                     onSelectAlertMode(opt.id);
-                    playCheckInChime(opt.id);
+                    playCheckInChime(opt.id, soundId);
+                    refreshVolume();
                   }}
                   style={{
                     border: selected ? '1.5px solid #F5AA08' : '1px solid rgba(44,48,46,0.1)',
-                    borderRadius: 999,
+                    borderRadius: 14,
                     padding: '9px 10px',
-                    fontSize: 12.5,
-                    fontWeight: 700,
                     cursor: 'pointer',
                     background: selected
                       ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)'
                       : '#F7F6F1',
                     color: selected ? '#1E211F' : '#4D524E',
-                    boxShadow: selected ? '0 4px 12px rgba(245,170,8,0.24)' : 'none',
+                    boxShadow: selected ? '0 4px 12px rgba(245,170,8,0.22)' : 'none',
                     display: 'flex',
+                    flexDirection: 'column',
                     alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 6,
+                    gap: 2,
                   }}
                 >
-                  <Icon size={14} /> {opt.label}
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12.5, fontWeight: 800 }}>
+                    <Icon size={14} /> {opt.label}
+                  </span>
+                  <span style={{ fontSize: 10, fontWeight: 600, opacity: 0.78 }}>{opt.hint}</span>
                 </button>
               );
             })}
           </div>
         </div>
+
+        {/* Sound picker (only for Alarm / Sound modes) */}
+        {(alertMode === 'alarm' || alertMode === 'sound') && (
+          <div
+            style={{
+              background: '#fff',
+              borderRadius: 18,
+              padding: 14,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              boxShadow: '0 4px 14px rgba(30,33,31,0.04)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: '#575B54' }}>Tone</span>
+              <span style={{ fontSize: 11, fontWeight: 700, color: '#9C6D00' }}>
+                {selectedSoundLabel}
+              </span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 7 }}>
+              {CHECK_IN_SOUNDS.map((s) => {
+                const selected = s.id === soundId;
+                return (
+                  <button
+                    key={s.id}
+                    onClick={() => {
+                      onSelectSound(s.id);
+                      playCheckInChime(alertMode, s.id);
+                    }}
+                    style={{
+                      border: selected ? '1.5px solid #F5AA08' : '1px solid rgba(44,48,46,0.1)',
+                      borderRadius: 12,
+                      padding: '8px 9px',
+                      textAlign: 'left',
+                      background: selected ? 'rgba(245,170,8,0.14)' : '#F7F6F1',
+                      color: '#1E211F',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <div style={{ fontSize: 12, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <Volume2 size={12} color={selected ? '#9C6D00' : '#6B6E6B'} />
+                      {s.label}
+                    </div>
+                    <div style={{ fontSize: 10, fontWeight: 600, color: '#6B6E6B', marginTop: 1 }}>
+                      {s.desc}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <button
           onClick={onClose}

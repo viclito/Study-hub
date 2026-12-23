@@ -1,6 +1,20 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 export type CheckInAlertMode = 'alarm' | 'sound' | 'vibrate' | 'silent';
+export type CheckInSoundId = 'gentle_chime' | 'classic_bell' | 'morning_marimba' | 'focus_pulse';
+
+export const CHECK_IN_SOUNDS: { id: CheckInSoundId; label: string; desc: string }[] = [
+  { id: 'focus_pulse', label: 'Urgent Pulse', desc: 'Loud repeating alarm' },
+  { id: 'classic_bell', label: 'Classic Bell', desc: 'Bright desk bell' },
+  { id: 'morning_marimba', label: 'Warm Marimba', desc: 'Soft rising chime' },
+  { id: 'gentle_chime', label: 'Gentle Chime', desc: 'Calm two-note tone' },
+];
+
+export interface VolumeStatus {
+  alarmPercent: number;
+  notificationPercent: number;
+  isSilentMode: boolean;
+}
 
 interface StudyTimerNotificationNative {
   start(options: { title: string; text: string; elapsedSeconds: number }): Promise<{ shown?: boolean }>;
@@ -10,11 +24,17 @@ interface StudyTimerNotificationNative {
     intervalSeconds: number;
     zoneLabel: string;
     alertMode: CheckInAlertMode;
+    soundId: CheckInSoundId;
   }): Promise<{ scheduled?: boolean }>;
   cancelCheckIn(): Promise<void>;
+  previewSound(options: { alertMode: CheckInAlertMode; soundId: CheckInSoundId }): Promise<void>;
+  stopAlarmSound(): Promise<void>;
+  getVolumeStatus(): Promise<Partial<VolumeStatus>>;
+  openVolumePanel(options: { alertMode: CheckInAlertMode }): Promise<void>;
   consumeBackgroundCheckInState(): Promise<{
     lastConfirmedAt?: number;
     markedAwayAt?: number;
+    needsPromptAt?: number;
     markedAwayZone?: string;
   }>;
 }
@@ -42,6 +62,7 @@ export function scheduleCheckInAlarm(
   intervalSeconds: number,
   zoneLabel: string,
   alertMode: CheckInAlertMode,
+  soundId: CheckInSoundId,
 ): void {
   if (!Capacitor.isNativePlatform()) return;
   nativeTimer
@@ -50,6 +71,7 @@ export function scheduleCheckInAlarm(
       intervalSeconds: Math.max(0, Math.floor(intervalSeconds)),
       zoneLabel,
       alertMode,
+      soundId,
     })
     .catch(() => {});
 }
@@ -59,9 +81,41 @@ export function cancelCheckInAlarm(): void {
   nativeTimer.cancelCheckIn().catch(() => {});
 }
 
+export function previewNativeSound(alertMode: CheckInAlertMode, soundId: CheckInSoundId): boolean {
+  if (!Capacitor.isNativePlatform()) return false;
+  nativeTimer.previewSound({ alertMode, soundId }).catch(() => {});
+  return true;
+}
+
+export function stopNativeAlarmSound(): void {
+  if (!Capacitor.isNativePlatform()) return;
+  nativeTimer.stopAlarmSound().catch(() => {});
+}
+
+export async function getDeviceVolumeStatus(): Promise<VolumeStatus | null> {
+  if (!Capacitor.isNativePlatform()) return null;
+  try {
+    const res = await nativeTimer.getVolumeStatus();
+    if (res.alarmPercent === undefined) return null;
+    return {
+      alarmPercent: Number(res.alarmPercent) || 0,
+      notificationPercent: Number(res.notificationPercent) || 0,
+      isSilentMode: Boolean(res.isSilentMode),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function openDeviceVolumePanel(alertMode: CheckInAlertMode): void {
+  if (!Capacitor.isNativePlatform()) return;
+  nativeTimer.openVolumePanel({ alertMode }).catch(() => {});
+}
+
 export async function consumeBackgroundCheckInState(): Promise<{
   lastConfirmedAt: number;
   markedAwayAt: number;
+  needsPromptAt: number;
   markedAwayZone: string;
 } | null> {
   if (!Capacitor.isNativePlatform()) return null;
@@ -70,6 +124,7 @@ export async function consumeBackgroundCheckInState(): Promise<{
     return {
       lastConfirmedAt: Number(res.lastConfirmedAt) || 0,
       markedAwayAt: Number(res.markedAwayAt) || 0,
+      needsPromptAt: Number(res.needsPromptAt) || 0,
       markedAwayZone: String(res.markedAwayZone ?? ''),
     };
   } catch {

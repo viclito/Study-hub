@@ -10,6 +10,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.media.AudioManager;
 import android.os.Build;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
@@ -27,7 +28,14 @@ public class StudyTimerNotificationPlugin extends Plugin {
     private static final int NOTIFICATION_ID = 7401;
     private static final int ALARM_REQUEST_CODE = 7403;
 
-    public static void scheduleAlarm(Context context, int delaySeconds, int intervalSeconds, String zoneLabel, String alertMode) {
+    public static void scheduleAlarm(
+            Context context,
+            int delaySeconds,
+            int intervalSeconds,
+            String zoneLabel,
+            String alertMode,
+            String soundId
+    ) {
         if (delaySeconds <= 0) {
             cancelAlarm(context);
             return;
@@ -38,13 +46,28 @@ public class StudyTimerNotificationPlugin extends Plugin {
         intent.setAction(CheckInAlarmReceiver.ACTION_TRIGGER);
         intent.putExtra(CheckInAlarmReceiver.EXTRA_ZONE_LABEL, zoneLabel);
         intent.putExtra(CheckInAlarmReceiver.EXTRA_ALERT_MODE, alertMode);
-        intent.putExtra(CheckInAlarmReceiver.EXTRA_INTERVAL_SECONDS, intervalSeconds > 0 ? intervalSeconds : delaySeconds);
+        intent.putExtra(CheckInAlarmReceiver.EXTRA_SOUND_ID, soundId);
+        intent.putExtra(
+                CheckInAlarmReceiver.EXTRA_INTERVAL_SECONDS,
+                intervalSeconds > 0 ? intervalSeconds : delaySeconds);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             flags |= PendingIntent.FLAG_IMMUTABLE;
         }
-        PendingIntent pending = PendingIntent.getBroadcast(context, ALARM_REQUEST_CODE, intent, flags);
+        PendingIntent pending =
+                PendingIntent.getBroadcast(context, ALARM_REQUEST_CODE, intent, flags);
         long triggerAt = System.currentTimeMillis() + (delaySeconds * 1000L);
+        if ("alarm".equals(alertMode) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            try {
+                Intent showIntent = new Intent(context, MainActivity.class);
+                PendingIntent showPending =
+                        PendingIntent.getActivity(context, 7404, showIntent, flags);
+                am.setAlarmClock(new AlarmManager.AlarmClockInfo(triggerAt, showPending), pending);
+                return;
+            } catch (SecurityException ignored) {
+                // Fall back to setAndAllowWhileIdle below
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending);
         } else {
@@ -181,10 +204,64 @@ public class StudyTimerNotificationPlugin extends Plugin {
         int intervalSeconds = rawInterval == null ? delaySeconds : rawInterval;
         String zoneLabel = call.getString("zoneLabel", "Study");
         String alertMode = call.getString("alertMode", "alarm");
-        scheduleAlarm(context, delaySeconds, intervalSeconds, zoneLabel, alertMode);
+        String soundId = call.getString("soundId", "focus_pulse");
+        scheduleAlarm(context, delaySeconds, intervalSeconds, zoneLabel, alertMode, soundId);
         JSObject ret = new JSObject();
         ret.put("scheduled", delaySeconds > 0);
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void previewSound(PluginCall call) {
+        Context context = getContext();
+        if (context != null) {
+            String mode = call.getString("alertMode", "alarm");
+            String soundId = call.getString("soundId", "gentle_chime");
+            CheckInAlarmReceiver.playSound(context, mode, soundId, false);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void stopAlarmSound(PluginCall call) {
+        CheckInAlarmReceiver.stopAlarmSound();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void getVolumeStatus(PluginCall call) {
+        Context context = getContext();
+        JSObject ret = new JSObject();
+        if (context != null) {
+            AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                int alarmVol = am.getStreamVolume(AudioManager.STREAM_ALARM);
+                int alarmMax = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_ALARM));
+                int notifVol = am.getStreamVolume(AudioManager.STREAM_NOTIFICATION);
+                int notifMax = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_NOTIFICATION));
+                int ringerMode = am.getRingerMode();
+                ret.put("alarmPercent", Math.round((alarmVol * 100f) / alarmMax));
+                ret.put("notificationPercent", Math.round((notifVol * 100f) / notifMax));
+                ret.put("isSilentMode", ringerMode != AudioManager.RINGER_MODE_NORMAL);
+            }
+        }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openVolumePanel(PluginCall call) {
+        Context context = getContext();
+        if (context != null) {
+            AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                String mode = call.getString("alertMode", "alarm");
+                int stream = "alarm".equals(mode)
+                        ? AudioManager.STREAM_ALARM
+                        : AudioManager.STREAM_NOTIFICATION;
+                am.adjustStreamVolume(stream, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI);
+            }
+        }
+        call.resolve();
     }
 
     @PluginMethod
@@ -205,16 +282,19 @@ public class StudyTimerNotificationPlugin extends Plugin {
                     context.getSharedPreferences("bervic_checkin", Context.MODE_PRIVATE);
             long lastConfirmedAt = prefs.getLong("lastConfirmedAt", 0L);
             long markedAwayAt = prefs.getLong("markedAwayAt", 0L);
+            long needsPromptAt = prefs.getLong("needsPromptAt", 0L);
             String markedAwayZone = prefs.getString("markedAwayZone", "");
-            if (lastConfirmedAt > 0L || markedAwayAt > 0L) {
+            if (lastConfirmedAt > 0L || markedAwayAt > 0L || needsPromptAt > 0L) {
                 prefs.edit()
                         .remove("lastConfirmedAt")
                         .remove("markedAwayAt")
+                        .remove("needsPromptAt")
                         .remove("markedAwayZone")
                         .apply();
             }
             ret.put("lastConfirmedAt", lastConfirmedAt);
             ret.put("markedAwayAt", markedAwayAt);
+            ret.put("needsPromptAt", needsPromptAt);
             ret.put("markedAwayZone", markedAwayZone);
         }
         call.resolve(ret);

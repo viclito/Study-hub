@@ -26,6 +26,7 @@ import {
   CheckInSettingsModal,
   DEFAULT_ALERT_MODE,
   DEFAULT_CHECK_IN_MINUTES,
+  DEFAULT_SOUND_ID,
   isCheckInEligibleZone,
   playCheckInChime,
 } from './components/CheckInModal';
@@ -72,12 +73,14 @@ import {
 import {
   cancelCheckInAlarm,
   CheckInAlertMode,
+  CheckInSoundId,
   clearStudyTimerNotification,
   consumeBackgroundCheckInState,
   requestWebNotificationPermission,
   scheduleCheckInAlarm,
   showStudyTimerNotification,
   showWebCheckInNotification,
+  stopNativeAlarmSound,
 } from './net/timerNotification';
 import { getCrowdSeatedSeatIds, MAX_LOBBY_CAPACITY } from './world/CrowdManager';
 import { CO_STUDY_AREAS, computeCoStudyChairs, createOverflowSeatForZone, OverflowSeatDef, SEATS } from './world/layout';
@@ -149,8 +152,15 @@ const EMPTY_ZONES: Record<ZoneType, number> = {
 };
 const CHECK_IN_INTERVAL_STORAGE_KEY = 'studyhub_checkin_interval_v1';
 const CHECK_IN_ALERT_MODE_STORAGE_KEY = 'studyhub_checkin_alert_mode_v1';
+const CHECK_IN_SOUND_STORAGE_KEY = 'studyhub_checkin_sound_v1';
 const ALLOWED_CHECK_IN_MINUTES = new Set([0, 5, 10, 15, 30, 60]);
 const ALLOWED_ALERT_MODES = new Set<CheckInAlertMode>(['alarm', 'sound', 'vibrate', 'silent']);
+const ALLOWED_SOUND_IDS = new Set<CheckInSoundId>([
+  'gentle_chime',
+  'classic_bell',
+  'morning_marimba',
+  'focus_pulse',
+]);
 
 export default function App() {
   const joystickRef = useRef({ x: 0, y: 0 });
@@ -348,6 +358,15 @@ export default function App() {
     }
     return DEFAULT_ALERT_MODE;
   });
+  const [checkInSoundId, setCheckInSoundId] = useState<CheckInSoundId>(() => {
+    try {
+      const raw = window.localStorage.getItem(CHECK_IN_SOUND_STORAGE_KEY) as CheckInSoundId | null;
+      if (raw && ALLOWED_SOUND_IDS.has(raw)) return raw;
+    } catch {
+      // Ignore storage errors
+    }
+    return DEFAULT_SOUND_ID;
+  });
   const [checkInPromptOpen, setCheckInPromptOpen] = useState(false);
   const [checkInSecondsLeft, setCheckInSecondsLeft] = useState(DEFAULT_CHECK_IN_MINUTES * 60);
   const [checkInRespondSeconds, setCheckInRespondSeconds] = useState(CHECK_IN_RESPONSE_SECONDS);
@@ -361,6 +380,7 @@ export default function App() {
   const checkInResponseDueAtRef = useRef<number>(Date.now() + CHECK_IN_RESPONSE_SECONDS * 1000);
   const checkInMinutesRef = useRef(checkInMinutes);
   const checkInAlertModeRef = useRef<CheckInAlertMode>(checkInAlertMode);
+  const checkInSoundIdRef = useRef<CheckInSoundId>(checkInSoundId);
   const activeMeetingIdRef = useRef<string | null>(null);
   const checkInPromptOpenRef = useRef(false);
   const awayPausedZoneRef = useRef<ZoneType | null>(null);
@@ -382,6 +402,15 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [checkInAlertMode]);
+
+  useEffect(() => {
+    checkInSoundIdRef.current = checkInSoundId;
+    try {
+      window.localStorage.setItem(CHECK_IN_SOUND_STORAGE_KEY, checkInSoundId);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [checkInSoundId]);
 
   useEffect(() => {
     checkInPromptOpenRef.current = checkInPromptOpen;
@@ -882,6 +911,7 @@ export default function App() {
             checkInMinutesRef.current * 60,
             ZONE_META[s.zone].shortLabel,
             checkInAlertModeRef.current,
+            checkInSoundIdRef.current,
           );
         } else {
           cancelCheckInAlarm();
@@ -936,12 +966,14 @@ export default function App() {
               }
               setZoneSeconds((prev) => ({ ...prev, [s.zone]: (prev[s.zone] ?? 0) + capped }));
             }
-            if (shouldPromptCheckIn && !checkInPromptOpenRef.current) {
+            if ((shouldPromptCheckIn || (bgState && bgState.needsPromptAt > 0)) && !checkInPromptOpenRef.current) {
               checkInResponseDueAtRef.current = Date.now() + CHECK_IN_RESPONSE_SECONDS * 1000;
               setCheckInRespondSeconds(CHECK_IN_RESPONSE_SECONDS);
               setCheckInSecondsLeft(0);
               setCheckInPromptOpen(true);
-              playCheckInChime(checkInAlertModeRef.current);
+              if (!(bgState && bgState.needsPromptAt > 0)) {
+                playCheckInChime(checkInAlertModeRef.current, checkInSoundIdRef.current);
+              }
             }
           }
         });
@@ -1037,7 +1069,7 @@ export default function App() {
         checkInResponseDueAtRef.current = Date.now() + CHECK_IN_RESPONSE_SECONDS * 1000;
         setCheckInRespondSeconds(CHECK_IN_RESPONSE_SECONDS);
         setCheckInPromptOpen(true);
-        playCheckInChime(checkInAlertModeRef.current);
+        playCheckInChime(checkInAlertModeRef.current, checkInSoundIdRef.current);
         showWebCheckInNotification(ZONE_META[zone].shortLabel, () => {
           setCheckInPromptOpen(false);
           checkInDueAtRef.current = Date.now() + checkInMinutesRef.current * 60 * 1000;
@@ -1050,6 +1082,7 @@ export default function App() {
 
   const handleConfirmCheckIn = useCallback(() => {
     setCheckInPromptOpen(false);
+    stopNativeAlarmSound();
     cancelCheckInAlarm();
     checkInDueAtRef.current = Date.now() + checkInMinutesRef.current * 60 * 1000;
     setCheckInSecondsLeft(checkInMinutesRef.current * 60);
@@ -1059,6 +1092,7 @@ export default function App() {
     (autoTriggered: boolean) => {
       const prevZone = zone;
       setCheckInPromptOpen(false);
+      stopNativeAlarmSound();
       cancelCheckInAlarm();
       setIsSessionActive(false);
       setSeatedSpot(null);
@@ -1106,6 +1140,10 @@ export default function App() {
     if (mode !== 'silent') {
       requestWebNotificationPermission();
     }
+  }, []);
+
+  const handleSelectCheckInSound = useCallback((sound: CheckInSoundId) => {
+    setCheckInSoundId(sound);
   }, []);
 
   // Unified single source of truth for exclusive seat occupancy across crowd bots,
@@ -2482,10 +2520,12 @@ export default function App() {
         <CheckInSettingsModal
           intervalMinutes={checkInMinutes}
           alertMode={checkInAlertMode}
+          soundId={checkInSoundId}
           isTracking={isCheckInTracking}
           secondsUntilNext={checkInSecondsLeft}
           onSelectInterval={handleSelectCheckInMinutes}
           onSelectAlertMode={handleSelectCheckInAlertMode}
+          onSelectSound={handleSelectCheckInSound}
           onClose={() => setModal(null)}
         />
       )}
