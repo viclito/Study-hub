@@ -1345,6 +1345,30 @@ export default function App() {
             </button>
           )
         )}
+        {activeMeetingId && modal !== 'meeting-board' && (
+          <button
+            onClick={() => {
+              setNavMenu(null);
+              setModal('meeting-board');
+            }}
+            style={{
+              pointerEvents: 'auto',
+              background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+              color: '#1E211F',
+              border: 'none',
+              borderRadius: 999,
+              padding: '8px 18px',
+              fontWeight: 700,
+              fontSize: 12.5,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              boxShadow: '0 6px 18px rgba(245, 170, 8, 0.30)',
+            }}
+          >
+            <Users size={15} /> Open Meeting Stage
+          </button>
+        )}
         {seatedSpot && (
           <button
             onClick={() => setSeatedSpot(null)}
@@ -1465,7 +1489,7 @@ export default function App() {
             </button>
             <button
               onClick={() => {
-                setModal('meeting-access');
+                setModal(activeMeetingId ? 'meeting-board' : 'meeting-access');
                 setNavMenu(null);
               }}
               style={{
@@ -1751,12 +1775,63 @@ export default function App() {
       {(modal === 'doubt' || modal === 'meeting-board') && (
         <DoubtWhiteboardModal
           mode={modal === 'meeting-board' ? 'meeting' : 'doubt'}
+          currentUserName={avatarConfig.displayName || 'Study Learner'}
           activeMeeting={
             activeMeetingId
               ? roomGroups.find((g) => g.id === activeMeetingId) ?? null
               : null
           }
           tickets={tickets}
+          onSendMeetingMessage={(meetingId, text) => {
+            setRoomGroups((prev) =>
+              prev.map((g) =>
+                g.id === meetingId
+                  ? {
+                      ...g,
+                      messages: [
+                        ...(g.messages ?? []),
+                        { id: `mm-${Date.now()}`, sender: 'me', text },
+                      ],
+                    }
+                  : g,
+              ),
+            );
+          }}
+          onToggleMuteAll={(meetingId, muteAll) => {
+            setRoomGroups((prev) =>
+              prev.map((g) =>
+                g.id === meetingId
+                  ? {
+                      ...g,
+                      muteAll,
+                      allowedSpeakers: muteAll ? [] : g.approvedMembers,
+                    }
+                  : g,
+              ),
+            );
+            showToast(muteAll ? 'All participants muted by host' : 'All participants allowed to speak');
+          }}
+          onToggleAllowSpeaker={(meetingId, memberName) => {
+            setRoomGroups((prev) =>
+              prev.map((g) => {
+                if (g.id !== meetingId) return g;
+                const cur = g.allowedSpeakers ?? [];
+                const exists = cur.some((n) => n.toLowerCase() === memberName.toLowerCase());
+                return {
+                  ...g,
+                  allowedSpeakers: exists
+                    ? cur.filter((n) => n.toLowerCase() !== memberName.toLowerCase())
+                    : [...cur, memberName],
+                };
+              }),
+            );
+          }}
+          onLeaveMeeting={() => {
+            setActiveMeetingId(null);
+            setModal(null);
+            setWalkGoal({ x: -2.6, z: 11.2, token: Date.now() });
+            showToast('Left meeting');
+          }}
           onCreateTicket={(boothId, subject, title, desc) => {
             const ticket: DoubtTicket = {
               id: `d-${Date.now()}`,

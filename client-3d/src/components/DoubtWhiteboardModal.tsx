@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Eraser,
+  LogOut,
   Mic,
   MicOff,
   MonitorUp,
@@ -18,9 +19,14 @@ import { DoubtTicket, RoomGroupSession } from '../world/types';
 interface DoubtWhiteboardModalProps {
   mode: 'doubt' | 'meeting';
   activeMeeting?: RoomGroupSession | null;
+  currentUserName?: string;
   tickets: DoubtTicket[];
   onCreateTicket: (boothId: string, subject: string, title: string, desc: string) => DoubtTicket;
   onSendMessage: (ticketId: string, text: string) => void;
+  onSendMeetingMessage?: (meetingId: string, text: string) => void;
+  onToggleMuteAll?: (meetingId: string, muteAll: boolean) => void;
+  onToggleAllowSpeaker?: (meetingId: string, memberName: string) => void;
+  onLeaveMeeting?: () => void;
   onResolveTicket: (ticketId: string) => void;
   onClose: () => void;
 }
@@ -273,6 +279,11 @@ function useRoomMedia() {
     }
   };
 
+  const forceMuteMic = () => {
+    stopStream(micStreamRef);
+    setMicOn(false);
+  };
+
   return {
     micOn,
     camOn,
@@ -283,6 +294,7 @@ function useRoomMedia() {
     toggleMic,
     toggleCam,
     toggleScreen,
+    forceMuteMic,
   };
 }
 
@@ -327,17 +339,23 @@ function MediaControlsBar({
   camOn,
   screenOn,
   mediaError,
+  micDisabled = false,
+  micDisabledLabel,
   onToggleMic,
   onToggleCam,
   onToggleScreen,
+  hostExtra,
 }: {
   micOn: boolean;
   camOn: boolean;
   screenOn: boolean;
   mediaError: string | null;
+  micDisabled?: boolean;
+  micDisabledLabel?: string;
   onToggleMic: () => void;
   onToggleCam: () => void;
   onToggleScreen: () => void;
+  hostExtra?: React.ReactNode;
 }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
@@ -345,71 +363,81 @@ function MediaControlsBar({
         style={{
           display: 'flex',
           alignItems: 'center',
-          gap: 8,
+          gap: 7,
           flexWrap: 'wrap',
-          background: 'var(--card)',
-          border: '1.5px solid var(--border)',
-          borderRadius: 12,
-          padding: '7px 10px',
+          background: '#fff',
+          border: '1px solid rgba(44,48,46,0.08)',
+          borderRadius: 16,
+          padding: '8px 10px',
+          boxShadow: '0 4px 12px rgba(44,48,46,0.04)',
         }}
       >
         <button
           onClick={onToggleMic}
+          disabled={micDisabled}
           style={{
             border: 'none',
-            borderRadius: 9,
-            padding: '7px 12px',
+            borderRadius: 999,
+            padding: '7px 13px',
             fontWeight: 700,
             fontSize: 12,
-            background: micOn ? 'var(--sage)' : 'var(--card-elevated)',
-            color: micOn ? '#fff' : 'var(--ink)',
+            background: micDisabled
+              ? 'rgba(196,78,72,0.12)'
+              : micOn
+                ? 'var(--sage)'
+                : '#f3f1ea',
+            color: micDisabled ? 'var(--danger)' : micOn ? '#fff' : '#1E211F',
             display: 'flex',
             alignItems: 'center',
             gap: 5,
+            opacity: micDisabled ? 0.85 : 1,
+            cursor: micDisabled ? 'not-allowed' : 'pointer',
           }}
         >
-          {micOn ? <Mic size={15} /> : <MicOff size={15} />}
-          {micOn ? 'Mic Live' : 'Speak (Mic)'}
+          {micOn ? <Mic size={14} /> : <MicOff size={14} />}
+          {micDisabled ? (micDisabledLabel ?? 'Muted by host') : micOn ? 'Mic On' : 'Mic'}
         </button>
         <button
           onClick={onToggleCam}
           style={{
             border: 'none',
-            borderRadius: 9,
-            padding: '7px 12px',
+            borderRadius: 999,
+            padding: '7px 13px',
             fontWeight: 700,
             fontSize: 12,
-            background: camOn ? 'var(--slate)' : 'var(--card-elevated)',
-            color: camOn ? '#fff' : 'var(--ink)',
+            background: camOn ? 'var(--slate)' : '#f3f1ea',
+            color: camOn ? '#fff' : '#1E211F',
             display: 'flex',
             alignItems: 'center',
             gap: 5,
           }}
         >
-          {camOn ? <Video size={15} /> : <VideoOff size={15} />}
-          {camOn ? 'Camera ON' : 'Open Camera'}
+          {camOn ? <Video size={14} /> : <VideoOff size={14} />}
+          {camOn ? 'Cam On' : 'Camera'}
         </button>
         <button
           onClick={onToggleScreen}
           style={{
             border: 'none',
-            borderRadius: 9,
-            padding: '7px 12px',
+            borderRadius: 999,
+            padding: '7px 13px',
             fontWeight: 700,
             fontSize: 12,
-            background: screenOn ? 'var(--terracotta)' : 'var(--card-elevated)',
-            color: screenOn ? '#fff' : 'var(--ink)',
+            background: screenOn ? 'var(--terracotta)' : '#f3f1ea',
+            color: screenOn ? '#fff' : '#1E211F',
             display: 'flex',
             alignItems: 'center',
             gap: 5,
           }}
         >
-          <MonitorUp size={15} />
-          {screenOn ? 'Stop Sharing' : 'Share Screen'}
+          <MonitorUp size={14} />
+          {screenOn ? 'Stop Share' : 'Share'}
         </button>
-        <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--ink-muted)', fontWeight: 600 }}>
-          Local media ready · remote SFU via LiveKit
-        </span>
+        {hostExtra && (
+          <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {hostExtra}
+          </div>
+        )}
       </div>
       {mediaError && (
         <div style={{ fontSize: 11.5, color: 'var(--danger)', fontWeight: 600, paddingLeft: 4 }}>
@@ -423,9 +451,14 @@ function MediaControlsBar({
 export function DoubtWhiteboardModal({
   mode,
   activeMeeting,
+  currentUserName = 'Study Learner',
   tickets,
   onCreateTicket,
   onSendMessage,
+  onSendMeetingMessage,
+  onToggleMuteAll,
+  onToggleAllowSpeaker,
+  onLeaveMeeting,
   onResolveTicket,
   onClose,
 }: DoubtWhiteboardModalProps) {
@@ -439,6 +472,22 @@ export function DoubtWhiteboardModal({
   const [stageTab, setStageTab] = useState<'board' | 'screen'>('board');
 
   const media = useRoomMedia();
+  const isMeetingHost = mode === 'meeting' && activeMeeting?.myStatus === 'HOST';
+  const muteAllActive = Boolean(activeMeeting?.muteAll);
+  const allowedList = activeMeeting?.allowedSpeakers ?? [];
+  const amAllowedToSpeak =
+    mode !== 'meeting' ||
+    !activeMeeting ||
+    isMeetingHost ||
+    !muteAllActive ||
+    allowedList.some((n) => n.toLowerCase() === currentUserName.trim().toLowerCase());
+
+  useEffect(() => {
+    if (!amAllowedToSpeak && media.micOn) {
+      media.forceMuteMic();
+    }
+  }, [amAllowedToSpeak, media]);
+
   useEffect(() => {
     if (media.screenOn) setStageTab('screen');
     else setStageTab('board');
@@ -542,8 +591,28 @@ export function DoubtWhiteboardModal({
                 <CheckCircle2 size={15} /> Solved
               </button>
             )}
+            {mode === 'meeting' && activeMeeting && onLeaveMeeting && (
+              <button
+                onClick={onLeaveMeeting}
+                style={{
+                  border: '1px solid rgba(196,78,72,0.28)',
+                  background: '#fff',
+                  color: 'var(--danger)',
+                  borderRadius: 999,
+                  padding: '6px 12px',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                }}
+              >
+                <LogOut size={13} /> Leave
+              </button>
+            )}
             <button
               onClick={onClose}
+              title={mode === 'meeting' ? 'Minimize to 3D room' : 'Close'}
               style={{
                 border: '1px solid rgba(44, 48, 46, 0.08)',
                 background: '#fff',
@@ -568,9 +637,35 @@ export function DoubtWhiteboardModal({
             camOn={media.camOn}
             screenOn={media.screenOn}
             mediaError={media.mediaError}
+            micDisabled={!amAllowedToSpeak}
+            micDisabledLabel="Muted by host"
             onToggleMic={media.toggleMic}
             onToggleCam={media.toggleCam}
             onToggleScreen={media.toggleScreen}
+            hostExtra={
+              isMeetingHost && activeMeeting && onToggleMuteAll ? (
+                <button
+                  onClick={() => onToggleMuteAll(activeMeeting.id, !muteAllActive)}
+                  style={{
+                    border: 'none',
+                    borderRadius: 999,
+                    padding: '7px 13px',
+                    fontWeight: 700,
+                    fontSize: 12,
+                    background: muteAllActive
+                      ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)'
+                      : 'rgba(196,78,72,0.12)',
+                    color: muteAllActive ? '#1E211F' : 'var(--danger)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 5,
+                  }}
+                >
+                  {muteAllActive ? <Mic size={14} /> : <MicOff size={14} />}
+                  {muteAllActive ? 'Allow All' : 'Mute All'}
+                </button>
+              ) : undefined
+            }
           />
         )}
 
@@ -579,13 +674,13 @@ export function DoubtWhiteboardModal({
             style={{
               flex: 1,
               display: 'grid',
-              gridTemplateColumns: media.camOn ? 'minmax(0, 1fr) 210px' : 'minmax(0, 1fr)',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
               gap: 12,
-              minHeight: 340,
-              overflow: 'hidden',
+              minHeight: 320,
+              overflow: 'auto',
             }}
           >
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minHeight: 0 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minHeight: 260 }}>
               {media.screenOn && (
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button
@@ -593,21 +688,21 @@ export function DoubtWhiteboardModal({
                     style={{
                       border: `1px solid ${stageTab === 'screen' ? 'var(--terracotta)' : 'var(--border)'}`,
                       background: stageTab === 'screen' ? 'rgba(217,130,69,0.16)' : '#fff',
-                      borderRadius: 8,
-                      padding: '4px 10px',
+                      borderRadius: 999,
+                      padding: '4px 12px',
                       fontSize: 11.5,
                       fontWeight: 700,
                     }}
                   >
-                    Shared Screen (Live)
+                    Shared Screen
                   </button>
                   <button
                     onClick={() => setStageTab('board')}
                     style={{
                       border: `1px solid ${stageTab === 'board' ? 'var(--slate)' : 'var(--border)'}`,
                       background: stageTab === 'board' ? 'rgba(59,110,140,0.14)' : '#fff',
-                      borderRadius: 8,
-                      padding: '4px 10px',
+                      borderRadius: 999,
+                      padding: '4px 12px',
                       fontSize: 11.5,
                       fontWeight: 700,
                     }}
@@ -617,38 +712,172 @@ export function DoubtWhiteboardModal({
                 </div>
               )}
               {media.screenOn && stageTab === 'screen' ? (
-                <div style={{ flex: 1, minHeight: 280, borderRadius: 12, overflow: 'hidden', border: '1.5px solid var(--terracotta)' }}>
+                <div style={{ flex: 1, minHeight: 240, borderRadius: 16, overflow: 'hidden', border: '1.5px solid var(--terracotta)' }}>
                   <StreamVideo stream={media.screenStreamRef.current} muted />
                 </div>
               ) : (
-                <div style={{ flex: 1, minHeight: 280 }}>
+                <div style={{ flex: 1, minHeight: 240 }}>
                   <WhiteboardPad />
                 </div>
               )}
             </div>
-            {media.camOn && (
-              <div
-                style={{
-                  background: 'var(--card)',
-                  border: '1.5px solid var(--border)',
-                  borderRadius: 12,
-                  padding: 8,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 6,
-                }}
-              >
-                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--slate)' }}>
-                  Your Camera (Live)
-                </div>
-                <div style={{ height: 150, borderRadius: 10, overflow: 'hidden' }}>
+
+            {/* Right Panel: Camera, Host Mic Permissions & Meeting Chat */}
+            <div
+              style={{
+                background: '#fff',
+                border: '1px solid rgba(44,48,46,0.08)',
+                borderRadius: 18,
+                padding: 12,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+                minHeight: 260,
+                maxHeight: '60dvh',
+                overflow: 'hidden',
+              }}
+            >
+              {media.camOn && (
+                <div style={{ height: 128, borderRadius: 12, overflow: 'hidden', flexShrink: 0 }}>
                   <StreamVideo stream={media.camStreamRef.current} muted mirror />
                 </div>
-                <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-                  Visible to members seated in this private room once LiveKit streaming is connected.
+              )}
+
+              {/* Participants & Host Speaker Controls */}
+              {activeMeeting && (
+                <div
+                  style={{
+                    background: '#faf9f5',
+                    borderRadius: 12,
+                    padding: '8px 10px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 5,
+                    maxHeight: 130,
+                    overflowY: 'auto',
+                    flexShrink: 0,
+                  }}
+                >
+                  <div style={{ fontSize: 11, fontWeight: 700, color: '#73766E' }}>
+                    Participants ({activeMeeting.approvedMembers.length}/{activeMeeting.maxMembers})
+                  </div>
+                  {activeMeeting.approvedMembers.map((member, idx) => {
+                    const isMemberHost = member.toLowerCase() === activeMeeting.hostName.toLowerCase();
+                    const canSpeak =
+                      isMemberHost ||
+                      !muteAllActive ||
+                      allowedList.some((n) => n.toLowerCase() === member.toLowerCase());
+                    return (
+                      <div
+                        key={`${member}-${idx}`}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          fontSize: 12,
+                          gap: 6,
+                        }}
+                      >
+                        <span style={{ fontWeight: isMemberHost ? 700 : 500, color: '#1E211F' }}>
+                          {member}
+                          {isMemberHost ? ' (Host)' : ''}
+                        </span>
+                        {isMeetingHost && !isMemberHost && onToggleAllowSpeaker ? (
+                          <button
+                            onClick={() => onToggleAllowSpeaker(activeMeeting.id, member)}
+                            style={{
+                              border: 'none',
+                              borderRadius: 999,
+                              padding: '3px 9px',
+                              fontSize: 10.5,
+                              fontWeight: 700,
+                              background: canSpeak ? 'rgba(93,138,102,0.16)' : 'rgba(196,78,72,0.14)',
+                              color: canSpeak ? '#4E7C57' : 'var(--danger)',
+                            }}
+                          >
+                            {canSpeak ? 'Can Speak' : 'Allow Mic'}
+                          </button>
+                        ) : (
+                          <span style={{ fontSize: 10.5, fontWeight: 600, color: canSpeak ? '#4E7C57' : 'var(--danger)' }}>
+                            {canSpeak ? 'Mic ok' : 'Muted'}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
+              )}
+
+              {/* Meeting Chat */}
+              <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, minHeight: 80 }}>
+                {(activeMeeting?.messages ?? []).length === 0 ? (
+                  <div style={{ fontSize: 11.5, color: '#8A8D84', textAlign: 'center', marginTop: 12 }}>
+                    No messages yet.
+                  </div>
+                ) : (
+                  (activeMeeting?.messages ?? []).map((m) => (
+                    <div
+                      key={m.id}
+                      style={{
+                        alignSelf: m.sender === 'me' ? 'flex-end' : 'flex-start',
+                        background: m.sender === 'me' ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)' : '#f3f1ea',
+                        color: '#1E211F',
+                        borderRadius: 12,
+                        padding: '6px 10px',
+                        fontSize: 12.5,
+                        maxWidth: '88%',
+                      }}
+                    >
+                      {m.text}
+                    </div>
+                  ))
+                )}
               </div>
-            )}
+
+              {activeMeeting && onSendMeetingMessage && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!chatText.trim()) return;
+                    onSendMeetingMessage(activeMeeting.id, chatText.trim());
+                    setChatText('');
+                  }}
+                  style={{ display: 'flex', gap: 6 }}
+                >
+                  <input
+                    value={chatText}
+                    onChange={(e) => setChatText(e.target.value)}
+                    placeholder="Message meeting..."
+                    style={{
+                      flex: 1,
+                      border: '1px solid rgba(44,48,46,0.1)',
+                      borderRadius: 999,
+                      padding: '8px 12px',
+                      background: '#faf9f5',
+                      fontSize: 12.5,
+                      outline: 'none',
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    style={{
+                      border: 'none',
+                      background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+                      color: '#1E211F',
+                      borderRadius: 999,
+                      width: 36,
+                      height: 36,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Send size={15} />
+                  </button>
+                </form>
+              )}
+            </div>
           </div>
         ) : active ? (
           <div

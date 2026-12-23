@@ -257,6 +257,9 @@ export interface RoomGroupSession {
   pendingRequests: RoomJoinRequest[];
   myStatus: 'HOST' | 'APPROVED' | 'PENDING' | 'REJECTED' | 'NONE';
   official?: boolean;
+  muteAll?: boolean;
+  allowedSpeakers?: string[];
+  messages?: { id: string; sender: string; text: string }[];
 }
 
 export function detectZone(x: number, z: number): ZoneType {
