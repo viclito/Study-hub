@@ -1,12 +1,14 @@
 package com.studyhub.app;
 
 import android.Manifest;
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import androidx.core.app.NotificationCompat;
@@ -23,6 +25,46 @@ public class StudyTimerNotificationPlugin extends Plugin {
     private static final String CHANNEL_ID = "bervic_study_timer";
     private static final String CHANNEL_NAME = "Active Study Timer";
     private static final int NOTIFICATION_ID = 7401;
+    private static final int ALARM_REQUEST_CODE = 7403;
+
+    public static void scheduleAlarm(Context context, int delaySeconds, int intervalSeconds, String zoneLabel, String alertMode) {
+        if (delaySeconds <= 0) {
+            cancelAlarm(context);
+            return;
+        }
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        Intent intent = new Intent(context, CheckInAlarmReceiver.class);
+        intent.setAction(CheckInAlarmReceiver.ACTION_TRIGGER);
+        intent.putExtra(CheckInAlarmReceiver.EXTRA_ZONE_LABEL, zoneLabel);
+        intent.putExtra(CheckInAlarmReceiver.EXTRA_ALERT_MODE, alertMode);
+        intent.putExtra(CheckInAlarmReceiver.EXTRA_INTERVAL_SECONDS, intervalSeconds > 0 ? intervalSeconds : delaySeconds);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        PendingIntent pending = PendingIntent.getBroadcast(context, ALARM_REQUEST_CODE, intent, flags);
+        long triggerAt = System.currentTimeMillis() + (delaySeconds * 1000L);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending);
+        } else {
+            am.set(AlarmManager.RTC_WAKEUP, triggerAt, pending);
+        }
+    }
+
+    public static void cancelAlarm(Context context) {
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        Intent intent = new Intent(context, CheckInAlarmReceiver.class);
+        intent.setAction(CheckInAlarmReceiver.ACTION_TRIGGER);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        PendingIntent pending = PendingIntent.getBroadcast(context, ALARM_REQUEST_CODE, intent, flags);
+        am.cancel(pending);
+        CheckInAlarmReceiver.cancelNotification(context);
+    }
 
     private static void ensureChannel(Context context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -124,5 +166,57 @@ public class StudyTimerNotificationPlugin extends Plugin {
             cancelNotification(context);
         }
         call.resolve();
+    }
+
+    @PluginMethod
+    public void scheduleCheckIn(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            call.resolve();
+            return;
+        }
+        Integer rawDelay = call.getInt("delaySeconds", 0);
+        Integer rawInterval = call.getInt("intervalSeconds", rawDelay == null ? 0 : rawDelay);
+        int delaySeconds = rawDelay == null ? 0 : rawDelay;
+        int intervalSeconds = rawInterval == null ? delaySeconds : rawInterval;
+        String zoneLabel = call.getString("zoneLabel", "Study");
+        String alertMode = call.getString("alertMode", "alarm");
+        scheduleAlarm(context, delaySeconds, intervalSeconds, zoneLabel, alertMode);
+        JSObject ret = new JSObject();
+        ret.put("scheduled", delaySeconds > 0);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void cancelCheckIn(PluginCall call) {
+        Context context = getContext();
+        if (context != null) {
+            cancelAlarm(context);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void consumeBackgroundCheckInState(PluginCall call) {
+        Context context = getContext();
+        JSObject ret = new JSObject();
+        if (context != null) {
+            SharedPreferences prefs =
+                    context.getSharedPreferences("bervic_checkin", Context.MODE_PRIVATE);
+            long lastConfirmedAt = prefs.getLong("lastConfirmedAt", 0L);
+            long markedAwayAt = prefs.getLong("markedAwayAt", 0L);
+            String markedAwayZone = prefs.getString("markedAwayZone", "");
+            if (lastConfirmedAt > 0L || markedAwayAt > 0L) {
+                prefs.edit()
+                        .remove("lastConfirmedAt")
+                        .remove("markedAwayAt")
+                        .remove("markedAwayZone")
+                        .apply();
+            }
+            ret.put("lastConfirmedAt", lastConfirmedAt);
+            ret.put("markedAwayAt", markedAwayAt);
+            ret.put("markedAwayZone", markedAwayZone);
+        }
+        call.resolve(ret);
     }
 }

@@ -1,4 +1,5 @@
-import { BellRing, Check, Clock, Coffee, Play, X } from 'lucide-react';
+import { BellOff, BellRing, Check, Clock, Coffee, Play, Smartphone, Volume2, X } from 'lucide-react';
+import { CheckInAlertMode } from '../net/timerNotification';
 import { ZONE_META, ZoneType } from '../world/types';
 
 export const CHECK_IN_OPTIONS: { label: string; minutes: number }[] = [
@@ -10,7 +11,15 @@ export const CHECK_IN_OPTIONS: { label: string; minutes: number }[] = [
   { label: 'Off', minutes: 0 },
 ];
 
+export const ALERT_MODE_OPTIONS: { id: CheckInAlertMode; label: string }[] = [
+  { id: 'alarm', label: 'Alarm' },
+  { id: 'sound', label: 'Sound' },
+  { id: 'vibrate', label: 'Vibrate' },
+  { id: 'silent', label: 'Silent' },
+];
+
 export const DEFAULT_CHECK_IN_MINUTES = 30;
+export const DEFAULT_ALERT_MODE: CheckInAlertMode = 'alarm';
 export const CHECK_IN_RESPONSE_SECONDS = 60;
 
 export function isCheckInEligibleZone(zone: ZoneType, activeMeetingId: string | null): boolean {
@@ -36,33 +45,44 @@ function formatCountdown(sec: number): string {
   return m > 0 ? `${m}m ${String(rem).padStart(2, '0')}s` : `${rem}s`;
 }
 
-export function playCheckInChime(): void {
+export function playCheckInChime(mode: CheckInAlertMode = 'alarm'): void {
+  if (mode === 'silent') return;
   try {
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate([140, 80, 140]);
+    if (
+      (mode === 'alarm' || mode === 'vibrate') &&
+      typeof navigator !== 'undefined' &&
+      typeof navigator.vibrate === 'function'
+    ) {
+      navigator.vibrate(mode === 'alarm' ? [260, 120, 260, 120, 260] : [180, 100, 180]);
     }
+    if (mode === 'vibrate') return;
+
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
     const now = ctx.currentTime;
-    [587.33, 880].forEach((freq, i) => {
+    const notes = mode === 'alarm' ? [659.25, 880, 659.25, 880] : [587.33, 880];
+    const peak = mode === 'alarm' ? 0.2 : 0.11;
+    const spacing = mode === 'alarm' ? 0.22 : 0.16;
+
+    notes.forEach((freq, i) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + i * 0.16);
-      gain.gain.setValueAtTime(0.0001, now + i * 0.16);
-      gain.gain.exponentialRampToValueAtTime(0.11, now + i * 0.16 + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.16 + 0.35);
+      osc.type = mode === 'alarm' ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, now + i * spacing);
+      gain.gain.setValueAtTime(0.0001, now + i * spacing);
+      gain.gain.exponentialRampToValueAtTime(peak, now + i * spacing + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + i * spacing + 0.28);
       osc.connect(gain);
       gain.connect(ctx.destination);
-      osc.start(now + i * 0.16);
-      osc.stop(now + i * 0.16 + 0.36);
+      osc.start(now + i * spacing);
+      osc.stop(now + i * spacing + 0.3);
     });
     window.setTimeout(() => {
       ctx.close().catch(() => {});
-    }, 900);
+    }, 1500);
   } catch {
     // Audio may be blocked until user interaction
   }
@@ -78,17 +98,21 @@ const MODAL_SURFACE = {
 
 interface CheckInSettingsModalProps {
   intervalMinutes: number;
+  alertMode: CheckInAlertMode;
   isTracking: boolean;
   secondsUntilNext: number;
   onSelectInterval: (minutes: number) => void;
+  onSelectAlertMode: (mode: CheckInAlertMode) => void;
   onClose: () => void;
 }
 
 export function CheckInSettingsModal({
   intervalMinutes,
+  alertMode,
   isTracking,
   secondsUntilNext,
   onSelectInterval,
+  onSelectAlertMode,
   onClose,
 }: CheckInSettingsModalProps) {
   return (
@@ -213,6 +237,68 @@ export function CheckInSettingsModal({
                   }}
                 >
                   {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Alarm / Alert style */}
+        <div
+          style={{
+            background: '#fff',
+            borderRadius: 18,
+            padding: 14,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+            boxShadow: '0 4px 14px rgba(30,33,31,0.04)',
+          }}
+        >
+          <span style={{ fontSize: 12.5, fontWeight: 700, color: '#575B54' }}>Alert style</span>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+              gap: 8,
+            }}
+          >
+            {ALERT_MODE_OPTIONS.map((opt) => {
+              const selected = opt.id === alertMode;
+              const Icon =
+                opt.id === 'alarm'
+                  ? BellRing
+                  : opt.id === 'sound'
+                    ? Volume2
+                    : opt.id === 'vibrate'
+                      ? Smartphone
+                      : BellOff;
+              return (
+                <button
+                  key={opt.id}
+                  onClick={() => {
+                    onSelectAlertMode(opt.id);
+                    playCheckInChime(opt.id);
+                  }}
+                  style={{
+                    border: selected ? '1.5px solid #F5AA08' : '1px solid rgba(44,48,46,0.1)',
+                    borderRadius: 999,
+                    padding: '9px 10px',
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    background: selected
+                      ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)'
+                      : '#F7F6F1',
+                    color: selected ? '#1E211F' : '#4D524E',
+                    boxShadow: selected ? '0 4px 12px rgba(245,170,8,0.24)' : 'none',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <Icon size={14} /> {opt.label}
                 </button>
               );
             })}

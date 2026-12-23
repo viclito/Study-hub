@@ -19,6 +19,7 @@ import {
   CHECK_IN_RESPONSE_SECONDS,
   CheckInPromptModal,
   CheckInSettingsModal,
+  DEFAULT_ALERT_MODE,
   DEFAULT_CHECK_IN_MINUTES,
   isCheckInEligibleZone,
   playCheckInChime,
@@ -56,8 +57,14 @@ import {
 } from './net/studyHubNet';
 import { signInWithGoogleNative, signOutGoogleNative } from './net/googleAuth';
 import {
+  cancelCheckInAlarm,
+  CheckInAlertMode,
   clearStudyTimerNotification,
+  consumeBackgroundCheckInState,
+  requestWebNotificationPermission,
+  scheduleCheckInAlarm,
   showStudyTimerNotification,
+  showWebCheckInNotification,
 } from './net/timerNotification';
 import { getCrowdSeatedSeatIds, MAX_LOBBY_CAPACITY } from './world/CrowdManager';
 import { CO_STUDY_AREAS, computeCoStudyChairs, createOverflowSeatForZone, OverflowSeatDef, SEATS } from './world/layout';
@@ -117,7 +124,9 @@ const INITIAL_HALLS: HallSettings[] = [
 const INITIAL_ROOM_GROUPS: RoomGroupSession[] = [];
 const ENTERED_LOBBY_STORAGE_KEY = 'studyhub_entered_lobby_v1';
 const CHECK_IN_INTERVAL_STORAGE_KEY = 'studyhub_checkin_interval_v1';
+const CHECK_IN_ALERT_MODE_STORAGE_KEY = 'studyhub_checkin_alert_mode_v1';
 const ALLOWED_CHECK_IN_MINUTES = new Set([0, 5, 10, 15, 30, 60]);
+const ALLOWED_ALERT_MODES = new Set<CheckInAlertMode>(['alarm', 'sound', 'vibrate', 'silent']);
 
 export default function App() {
   const joystickRef = useRef({ x: 0, y: 0 });
@@ -306,6 +315,15 @@ export default function App() {
     }
     return DEFAULT_CHECK_IN_MINUTES;
   });
+  const [checkInAlertMode, setCheckInAlertMode] = useState<CheckInAlertMode>(() => {
+    try {
+      const raw = window.localStorage.getItem(CHECK_IN_ALERT_MODE_STORAGE_KEY) as CheckInAlertMode | null;
+      if (raw && ALLOWED_ALERT_MODES.has(raw)) return raw;
+    } catch {
+      // Ignore storage errors
+    }
+    return DEFAULT_ALERT_MODE;
+  });
   const [checkInPromptOpen, setCheckInPromptOpen] = useState(false);
   const [checkInSecondsLeft, setCheckInSecondsLeft] = useState(DEFAULT_CHECK_IN_MINUTES * 60);
   const [checkInRespondSeconds, setCheckInRespondSeconds] = useState(CHECK_IN_RESPONSE_SECONDS);
@@ -318,6 +336,7 @@ export default function App() {
   const checkInDueAtRef = useRef<number>(Date.now() + DEFAULT_CHECK_IN_MINUTES * 60 * 1000);
   const checkInResponseDueAtRef = useRef<number>(Date.now() + CHECK_IN_RESPONSE_SECONDS * 1000);
   const checkInMinutesRef = useRef(checkInMinutes);
+  const checkInAlertModeRef = useRef<CheckInAlertMode>(checkInAlertMode);
   const activeMeetingIdRef = useRef<string | null>(null);
   const checkInPromptOpenRef = useRef(false);
   const awayPausedZoneRef = useRef<ZoneType | null>(null);
@@ -330,6 +349,15 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [checkInMinutes]);
+
+  useEffect(() => {
+    checkInAlertModeRef.current = checkInAlertMode;
+    try {
+      window.localStorage.setItem(CHECK_IN_ALERT_MODE_STORAGE_KEY, checkInAlertMode);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [checkInAlertMode]);
 
   useEffect(() => {
     checkInPromptOpenRef.current = checkInPromptOpen;
@@ -503,6 +531,7 @@ export default function App() {
 
   const handleGoogleSignOut = useCallback(async () => {
     clearStudyTimerNotification();
+    cancelCheckInAlarm();
     stompClientRef.current?.deactivate();
     stompClientRef.current = null;
     clearAuthSession();
@@ -699,44 +728,84 @@ export default function App() {
               : s.focusSeconds;
           showStudyTimerNotification(title, text, elapsedSec);
         }
+        const checkInEligibleHide =
+          s.isSessionActive &&
+          isCheckInEligibleZone(s.zone, activeMeetingIdRef.current) &&
+          checkInMinutesRef.current > 0 &&
+          !awayPausedZoneRef.current;
+        if (checkInEligibleHide) {
+          const delaySec = Math.max(
+            5,
+            Math.ceil((checkInDueAtRef.current - hiddenAt) / 1000),
+          );
+          scheduleCheckInAlarm(
+            delaySec,
+            checkInMinutesRef.current * 60,
+            ZONE_META[s.zone].shortLabel,
+            checkInAlertModeRef.current,
+          );
+        } else {
+          cancelCheckInAlarm();
+        }
       } else if (document.visibilityState === 'visible' && hiddenAt) {
         const elapsed = Math.max(0, Math.floor((Date.now() - hiddenAt) / 1000));
         const wasHiddenAt = hiddenAt;
         hiddenAt = null;
         const s = timerSnapshotRef.current;
-        if (elapsed > 1 && s.isSessionActive) {
-          const checkInEligible =
-            isCheckInEligibleZone(s.zone, activeMeetingIdRef.current) &&
-            checkInMinutesRef.current > 0 &&
-            !awayPausedZoneRef.current;
-          let capped = Math.min(elapsed, 6 * 3600);
-          let shouldPromptCheckIn = false;
-          if (checkInEligible) {
-            const remainingBeforeDue = Math.max(
-              0,
-              Math.floor((checkInDueAtRef.current - wasHiddenAt) / 1000),
+        cancelCheckInAlarm();
+        consumeBackgroundCheckInState().then((bgState) => {
+          if (bgState && bgState.markedAwayAt > wasHiddenAt) {
+            setIsSessionActive(false);
+            setSeatedSpot(null);
+            setCheckInPromptOpen(false);
+            const [lx, lz] = ZONE_META.LOBBY.spawn;
+            setWalkGoal({ x: lx, z: lz, token: Date.now() });
+            setAwayPausedZone(s.zone);
+            return;
+          }
+          if (bgState && bgState.lastConfirmedAt > wasHiddenAt && checkInMinutesRef.current > 0) {
+            checkInDueAtRef.current =
+              bgState.lastConfirmedAt + checkInMinutesRef.current * 60 * 1000;
+            setCheckInPromptOpen(false);
+            setCheckInSecondsLeft(
+              Math.max(0, Math.ceil((checkInDueAtRef.current - Date.now()) / 1000)),
             );
-            if (elapsed >= remainingBeforeDue) {
-              capped = remainingBeforeDue;
-              shouldPromptCheckIn = true;
+            return;
+          }
+          if (elapsed > 1 && s.isSessionActive) {
+            const checkInEligible =
+              isCheckInEligibleZone(s.zone, activeMeetingIdRef.current) &&
+              checkInMinutesRef.current > 0 &&
+              !awayPausedZoneRef.current;
+            let capped = Math.min(elapsed, 6 * 3600);
+            let shouldPromptCheckIn = false;
+            if (checkInEligible) {
+              const remainingBeforeDue = Math.max(
+                0,
+                Math.floor((checkInDueAtRef.current - wasHiddenAt) / 1000),
+              );
+              if (elapsed >= remainingBeforeDue) {
+                capped = remainingBeforeDue;
+                shouldPromptCheckIn = true;
+              }
+            }
+            if (capped > 0) {
+              if (ZONE_META[s.zone].isFocus) {
+                setFocusSeconds((v) => v + capped);
+              } else if (ZONE_META[s.zone].isBreak) {
+                setBreakSeconds((v) => v + capped);
+              }
+              setZoneSeconds((prev) => ({ ...prev, [s.zone]: (prev[s.zone] ?? 0) + capped }));
+            }
+            if (shouldPromptCheckIn && !checkInPromptOpenRef.current) {
+              checkInResponseDueAtRef.current = Date.now() + CHECK_IN_RESPONSE_SECONDS * 1000;
+              setCheckInRespondSeconds(CHECK_IN_RESPONSE_SECONDS);
+              setCheckInSecondsLeft(0);
+              setCheckInPromptOpen(true);
+              playCheckInChime(checkInAlertModeRef.current);
             }
           }
-          if (capped > 0) {
-            if (ZONE_META[s.zone].isFocus) {
-              setFocusSeconds((v) => v + capped);
-            } else if (ZONE_META[s.zone].isBreak) {
-              setBreakSeconds((v) => v + capped);
-            }
-            setZoneSeconds((prev) => ({ ...prev, [s.zone]: (prev[s.zone] ?? 0) + capped }));
-          }
-          if (shouldPromptCheckIn && !checkInPromptOpenRef.current) {
-            checkInResponseDueAtRef.current = Date.now() + CHECK_IN_RESPONSE_SECONDS * 1000;
-            setCheckInRespondSeconds(CHECK_IN_RESPONSE_SECONDS);
-            setCheckInSecondsLeft(0);
-            setCheckInPromptOpen(true);
-            playCheckInChime();
-          }
-        }
+        });
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
@@ -811,11 +880,13 @@ export default function App() {
     if (!isCheckInTracking) {
       setCheckInPromptOpen(false);
       setCheckInSecondsLeft(checkInMinutes * 60);
+      cancelCheckInAlarm();
       return;
     }
     checkInDueAtRef.current = Date.now() + checkInMinutes * 60 * 1000;
     setCheckInSecondsLeft(checkInMinutes * 60);
     setCheckInPromptOpen(false);
+    cancelCheckInAlarm();
   }, [isCheckInTracking, checkInMinutes, zone]);
 
   useEffect(() => {
@@ -827,14 +898,20 @@ export default function App() {
         checkInResponseDueAtRef.current = Date.now() + CHECK_IN_RESPONSE_SECONDS * 1000;
         setCheckInRespondSeconds(CHECK_IN_RESPONSE_SECONDS);
         setCheckInPromptOpen(true);
-        playCheckInChime();
+        playCheckInChime(checkInAlertModeRef.current);
+        showWebCheckInNotification(ZONE_META[zone].shortLabel, () => {
+          setCheckInPromptOpen(false);
+          checkInDueAtRef.current = Date.now() + checkInMinutesRef.current * 60 * 1000;
+          setCheckInSecondsLeft(checkInMinutesRef.current * 60);
+        });
       }
     }, 1000);
     return () => window.clearInterval(id);
-  }, [isCheckInTracking, checkInPromptOpen]);
+  }, [isCheckInTracking, checkInPromptOpen, zone]);
 
   const handleConfirmCheckIn = useCallback(() => {
     setCheckInPromptOpen(false);
+    cancelCheckInAlarm();
     checkInDueAtRef.current = Date.now() + checkInMinutesRef.current * 60 * 1000;
     setCheckInSecondsLeft(checkInMinutesRef.current * 60);
   }, []);
@@ -843,6 +920,7 @@ export default function App() {
     (autoTriggered: boolean) => {
       const prevZone = zone;
       setCheckInPromptOpen(false);
+      cancelCheckInAlarm();
       setIsSessionActive(false);
       setSeatedSpot(null);
       setIdleInRoomSeconds(0);
@@ -878,6 +956,16 @@ export default function App() {
     setCheckInSecondsLeft(minutes * 60);
     if (minutes <= 0) {
       setCheckInPromptOpen(false);
+      cancelCheckInAlarm();
+    } else {
+      requestWebNotificationPermission();
+    }
+  }, []);
+
+  const handleSelectCheckInAlertMode = useCallback((mode: CheckInAlertMode) => {
+    setCheckInAlertMode(mode);
+    if (mode !== 'silent') {
+      requestWebNotificationPermission();
     }
   }, []);
 
@@ -2248,9 +2336,11 @@ export default function App() {
       {modal === 'checkin' && (
         <CheckInSettingsModal
           intervalMinutes={checkInMinutes}
+          alertMode={checkInAlertMode}
           isTracking={isCheckInTracking}
           secondsUntilNext={checkInSecondsLeft}
           onSelectInterval={handleSelectCheckInMinutes}
+          onSelectAlertMode={handleSelectCheckInAlertMode}
           onClose={() => setModal(null)}
         />
       )}
