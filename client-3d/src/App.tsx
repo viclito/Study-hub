@@ -16,6 +16,7 @@ import { AvatarCustomizerModal } from './components/AvatarCustomizerModal';
 import { DoubtWhiteboardModal } from './components/DoubtWhiteboardModal';
 import { LecturerControlModal } from './components/LecturerControlModal';
 import { LobbyBrowserModal } from './components/LobbyBrowserModal';
+import { LobbyHubScreen, SignInScreen } from './components/OnboardingFlow';
 import { RoomAccessModal } from './components/RoomAccessModal';
 import { VirtualJoystick } from './components/VirtualJoystick';
 import {
@@ -279,6 +280,7 @@ export default function App() {
   const [backendUp, setBackendUp] = useState<boolean | null>(null);
   const [stompStatus, setStompStatus] = useState<'connecting' | 'live' | 'offline'>('offline');
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
+  const [enteredLobby, setEnteredLobby] = useState(false);
   const [livePeers, setLivePeers] = useState<LivePeerState[]>([]);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -404,6 +406,7 @@ export default function App() {
     clearAuthSession();
     await signOutGoogleNative();
     setAuthSession(null);
+    setEnteredLobby(false);
     setLivePeers([]);
     livePeersMapRef.current.clear();
     setStompStatus('offline');
@@ -952,6 +955,38 @@ export default function App() {
     .filter((g) => g.kind === 'CO_STUDY' && g.myStatus === 'HOST')
     .reduce((sum, g) => sum + g.pendingRequests.filter((r) => r.state === 'PENDING').length, 0);
 
+  if (!authSession) {
+    return (
+      <SignInScreen
+        busy={authBusy}
+        error={authError}
+        onGoogleSignIn={handleGoogleSignIn}
+        onClearError={() => setAuthError(null)}
+      />
+    );
+  }
+
+  if (!enteredLobby) {
+    return (
+      <LobbyHubScreen
+        userName={avatarConfig.displayName || authSession.user.displayName || 'Learner'}
+        halls={halls}
+        unlockedInviteCodes={unlockedInviteCodes}
+        onEnterLobby={(hallId) => {
+          setActiveHallId(hallId);
+          setEnteredLobby(true);
+        }}
+        onCreateLobby={handleCreateLobby}
+        onJoinByInvite={(code) => {
+          const res = handleJoinLobbyByInvite(code);
+          if (res.ok) setEnteredLobby(true);
+          return res;
+        }}
+        onSignOut={handleGoogleSignOut}
+      />
+    );
+  }
+
   return (
     <div style={{ position: 'relative', width: '100vw', height: '100vh' }}>
       <StudyHubScene
@@ -1111,7 +1146,10 @@ export default function App() {
                   });
                 })()}
                 <button
-                  onClick={() => setModal('lobbies')}
+                  onClick={() => {
+                    setShowHudDetails(false);
+                    setEnteredLobby(false);
+                  }}
                   style={{
                     border: '1px solid var(--slate)',
                     background: 'var(--slate)',
@@ -1122,7 +1160,7 @@ export default function App() {
                     fontWeight: 700,
                   }}
                 >
-                  + Lobbies / Invite
+                  Lobbies
                 </button>
                 {authSession && (
                   <button
@@ -1624,29 +1662,6 @@ export default function App() {
             <span>Joystick</span>
             <ChevronUp className="nav-chevron" size={13} style={{ opacity: 0.7 }} />
           </button>
-
-          {!authSession && (
-            <button
-              onClick={handleGoogleSignIn}
-              disabled={authBusy}
-              style={{
-                border: 'none',
-                borderRadius: 10,
-                padding: '8px 14px',
-                fontSize: 12.5,
-                fontWeight: 700,
-                color: '#fff',
-                background: 'var(--sage)',
-                opacity: authBusy ? 0.65 : 1,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {authBusy ? 'Signing in...' : 'Sign in'}
-            </button>
-          )}
         </div>
       </div>
 
