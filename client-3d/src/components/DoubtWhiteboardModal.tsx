@@ -20,6 +20,7 @@ interface DoubtWhiteboardModalProps {
   mode: 'doubt' | 'meeting';
   activeMeeting?: RoomGroupSession | null;
   currentUserName?: string;
+  isLobbyLecturer?: boolean;
   tickets: DoubtTicket[];
   onCreateTicket: (boothId: string, subject: string, title: string, desc: string) => DoubtTicket;
   onSendMessage: (ticketId: string, text: string) => void;
@@ -452,6 +453,7 @@ export function DoubtWhiteboardModal({
   mode,
   activeMeeting,
   currentUserName = 'Study Learner',
+  isLobbyLecturer = false,
   tickets,
   onCreateTicket,
   onSendMessage,
@@ -472,7 +474,7 @@ export function DoubtWhiteboardModal({
   const [stageTab, setStageTab] = useState<'board' | 'screen'>('board');
 
   const media = useRoomMedia();
-  const isMeetingHost = mode === 'meeting' && activeMeeting?.myStatus === 'HOST';
+  const isMeetingHost = mode === 'meeting' && (activeMeeting?.myStatus === 'HOST' || isLobbyLecturer);
   const muteAllActive = Boolean(activeMeeting?.muteAll);
   const allowedList = activeMeeting?.allowedSpeakers ?? [];
   const amAllowedToSpeak =

@@ -33,19 +33,22 @@ public class AuthController {
     private final JwtTokenService jwtTokenService;
     private final PasswordEncoder passwordEncoder;
     private final boolean allowGuest;
+    private final String lecturerCode;
 
     public AuthController(
             GoogleTokenVerifierService googleVerifier,
             UserRepository userRepository,
             JwtTokenService jwtTokenService,
             PasswordEncoder passwordEncoder,
-            @Value("${app.auth.allow-guest:false}") boolean allowGuest
+            @Value("${app.auth.allow-guest:false}") boolean allowGuest,
+            @Value("${app.auth.lecturer-code:}") String lecturerCode
     ) {
         this.googleVerifier = googleVerifier;
         this.userRepository = userRepository;
         this.jwtTokenService = jwtTokenService;
         this.passwordEncoder = passwordEncoder;
         this.allowGuest = allowGuest;
+        this.lecturerCode = lecturerCode == null ? "" : lecturerCode.trim();
     }
 
     /**
@@ -118,6 +121,7 @@ public class AuthController {
         );
         user.setUsername(username);
         user.setPasswordHash(passwordEncoder.encode(request.password()));
+        user.setRole(resolveRequestedRole(request.role(), request.lecturerCode()));
         user = userRepository.save(user);
         return new AuthResponse(jwtTokenService.issueToken(user), UserSummary.from(user));
     }
@@ -153,7 +157,7 @@ public class AuthController {
     @Transactional
     public AuthResponse loginWithGoogleIdToken(@Valid @RequestBody IdTokenRequest request) {
         GoogleProfile profile = googleVerifier.verifyIdToken(request.idToken());
-        return issueSessionForProfile(profile);
+        return issueSessionForProfile(profile, request.role(), request.lecturerCode());
     }
 
     @PostMapping("/google/code")
@@ -161,7 +165,7 @@ public class AuthController {
     public AuthResponse loginWithGoogleCode(@Valid @RequestBody AuthCodeRequest request) {
         GoogleProfile profile = googleVerifier.exchangeCode(
                 request.code(), request.redirectUri(), request.codeVerifier());
-        return issueSessionForProfile(profile);
+        return issueSessionForProfile(profile, null, null);
     }
 
     @GetMapping("/me")
@@ -183,7 +187,41 @@ public class AuthController {
         return UserSummary.from(userRepository.save(user));
     }
 
-    private AuthResponse issueSessionForProfile(GoogleProfile profile) {
+    @PatchMapping("/me/role")
+    @Transactional
+    public AuthResponse updateRole(
+            @AuthenticationPrincipal AuthenticatedUser principal,
+            @RequestBody RoleSelectionRequest request
+    ) {
+        UserEntity user = userRepository.findById(principal.userId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        UserRole nextRole = resolveRequestedRole(request.role(), request.lecturerCode());
+        user.setRole(nextRole);
+        user = userRepository.save(user);
+        return new AuthResponse(jwtTokenService.issueToken(user), UserSummary.from(user));
+    }
+
+    private UserRole resolveRequestedRole(String requestedRole, String suppliedCode) {
+        if ("STAFF".equalsIgnoreCase(requestedRole) || "LECTURER".equalsIgnoreCase(requestedRole)) {
+            if (!lecturerCode.isBlank()) {
+                String provided = suppliedCode == null ? "" : suppliedCode.trim();
+                if (!lecturerCode.equals(provided)) {
+                    throw new ResponseStatusException(
+                            HttpStatus.FORBIDDEN,
+                            "Invalid lecturer code. Ask your admin or sign up as Student."
+                    );
+                }
+            }
+            return UserRole.STAFF;
+        }
+        return UserRole.STUDENT;
+    }
+
+    private AuthResponse issueSessionForProfile(
+            GoogleProfile profile,
+            String requestedRole,
+            String suppliedCode
+    ) {
         UserEntity user = userRepository.findByGoogleSub(profile.sub())
                 .map(existing -> {
                     existing.setEmail(profile.email());
@@ -191,24 +229,32 @@ public class AuthController {
                     existing.setAvatarUrl(profile.avatarUrl());
                     return userRepository.save(existing);
                 })
-                .orElseGet(() -> userRepository.save(new UserEntity(
-                        UUID.randomUUID(),
-                        profile.sub(),
-                        profile.email(),
-                        profile.displayName(),
-                        profile.avatarUrl()
-                )));
+                .orElseGet(() -> {
+                    UserEntity fresh = new UserEntity(
+                            UUID.randomUUID(),
+                            profile.sub(),
+                            profile.email(),
+                            profile.displayName(),
+                            profile.avatarUrl()
+                    );
+                    fresh.setRole(resolveRequestedRole(requestedRole, suppliedCode));
+                    return userRepository.save(fresh);
+                });
         String jwt = jwtTokenService.issueToken(user);
         return new AuthResponse(jwt, UserSummary.from(user));
     }
 
     public record GuestLoginRequest(String clientKey, String displayName, String role) {}
 
+    public record RoleSelectionRequest(String role, String lecturerCode) {}
+
     public record RegisterRequest(
             @NotBlank @Size(min = 3, max = 30) String username,
             @NotBlank @Email String email,
             @NotBlank @Size(min = 6, max = 100) String password,
-            String displayName
+            String displayName,
+            String role,
+            String lecturerCode
     ) {}
 
     public record PasswordLoginRequest(
@@ -216,7 +262,11 @@ public class AuthController {
             @NotBlank String password
     ) {}
 
-    public record IdTokenRequest(@NotBlank String idToken) {}
+    public record IdTokenRequest(
+            @NotBlank String idToken,
+            String role,
+            String lecturerCode
+    ) {}
 
     public record AuthCodeRequest(@NotBlank String code, @NotBlank String redirectUri, String codeVerifier) {}
 

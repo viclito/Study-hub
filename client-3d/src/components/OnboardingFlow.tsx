@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   Globe,
+  GraduationCap,
   KeyRound,
   Link2,
   Lock,
@@ -16,7 +17,7 @@ import {
   Users,
 } from 'lucide-react';
 import { isLobbyNameTaken, suggestAlternativeLobbyNames } from '../world/lobbyNameHelper';
-import { HallSettings } from '../world/types';
+import { HallSettings, UserRole } from '../world/types';
 
 const WARM_SCREEN_BG =
   'radial-gradient(115% 65% at 12% 0%, #f1e6b8 0%, rgba(241,230,184,0) 60%), radial-gradient(105% 70% at 92% 4%, #dceadf 0%, rgba(220,234,223,0) 58%), linear-gradient(180deg, #f4f1e6 0%, #eceee8 52%, #e6ebe3 100%)';
@@ -134,7 +135,12 @@ interface SignInScreenProps {
   error: string | null;
   onGoogleSignIn: (rememberMe: boolean) => void;
   onPasswordLogin: (identifier: string, password: string, rememberMe: boolean) => void;
-  onPasswordRegister: (username: string, email: string, password: string, rememberMe: boolean) => void;
+  onPasswordRegister: (
+    username: string,
+    email: string,
+    password: string,
+    rememberMe: boolean,
+  ) => void;
   onClearError: () => void;
 }
 
@@ -180,7 +186,12 @@ export function SignInScreen({
         setLocalError('Password must be at least 6 characters.');
         return;
       }
-      onPasswordRegister(username.trim(), emailOrUser.trim(), password, rememberMe);
+      onPasswordRegister(
+        username.trim(),
+        emailOrUser.trim(),
+        password,
+        rememberMe,
+      );
     }
   };
 
@@ -502,7 +513,9 @@ export function SignInScreen({
 }
 
 interface LobbyHubScreenProps {
+  userId: string;
   userName: string;
+  userRole: UserRole;
   halls: HallSettings[];
   unlockedInviteCodes: string[];
   onEnterLobby: (hallId: string) => void;
@@ -511,13 +524,17 @@ interface LobbyHubScreenProps {
     subjectTag: string;
     maxCapacity: number;
     isPrivate: boolean;
-  }) => HallSettings;
+    createAsRole: UserRole;
+    lecturerCode?: string;
+  }) => Promise<{ ok: boolean; lobby?: HallSettings; error?: string }>;
   onJoinByInvite: (code: string) => { ok: boolean; error?: string };
   onSignOut: () => void;
 }
 
 export function LobbyHubScreen({
+  userId,
   userName,
+  userRole,
   halls,
   unlockedInviteCodes,
   onEnterLobby,
@@ -525,23 +542,40 @@ export function LobbyHubScreen({
   onJoinByInvite,
   onSignOut,
 }: LobbyHubScreenProps) {
+  const isLecturer = userRole === 'STAFF';
   const [tab, setTab] = useState<'browse' | 'create' | 'join'>('browse');
   const [name, setName] = useState('');
   const [subject, setSubject] = useState('General');
   const [capacity, setCapacity] = useState(50);
   const [isPrivate, setIsPrivate] = useState(false);
+  const [createAsRole, setCreateAsRole] = useState<UserRole>(isLecturer ? 'STAFF' : 'STUDENT');
+  const [lecturerCode, setLecturerCode] = useState('');
+  const [createBusy, setCreateBusy] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
   const [inviteInput, setInviteInput] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [createdLobby, setCreatedLobby] = useState<HallSettings | null>(null);
 
+  const isOwnedByMe = (h: HallSettings) =>
+    Boolean(
+      (userId && h.createdBy === userId) ||
+        (userName && h.createdBy.trim().toLowerCase() === userName.trim().toLowerCase()),
+    );
+  const myOwnedLobby = halls.find(isOwnedByMe) ?? null;
+
   const unlockedSet = new Set(unlockedInviteCodes.map((c) => c.toUpperCase()));
-  const visibleLobbies = halls.filter((h) => {
-    if (!h.isPrivate) return true;
-    if (h.createdBy === userName) return true;
-    if (h.inviteCode && unlockedSet.has(h.inviteCode.toUpperCase())) return true;
-    return false;
-  });
+  // Strict access rule: a Lecturer can ONLY see and enter the single lobby they created!
+  const visibleLobbies = isLecturer
+    ? myOwnedLobby
+      ? [myOwnedLobby]
+      : []
+    : halls.filter((h) => {
+        if (!h.isPrivate) return true;
+        if (isOwnedByMe(h)) return true;
+        if (h.inviteCode && unlockedSet.has(h.inviteCode.toUpperCase())) return true;
+        return false;
+      });
 
   const handleCopy = async (key: string, text: string) => {
     await copyTextSafe(text);
@@ -551,22 +585,35 @@ export function LobbyHubScreen({
 
   const nameTaken = isLobbyNameTaken(name, halls);
   const nameSuggestions = nameTaken ? suggestAlternativeLobbyNames(name, halls) : [];
+  const lecturerLimitHit = (isLecturer || createAsRole === 'STAFF') && myOwnedLobby !== null;
 
-  const handleCreate = () => {
+  const handleCreate = async () => {
+    setCreateError(null);
     const trimmed = name.trim();
-    if (!trimmed || isLobbyNameTaken(trimmed, halls)) return;
-    const created = onCreateLobby({
-      name: trimmed,
-      subjectTag: subject.trim() || 'General',
-      maxCapacity: Math.max(2, Math.min(50, capacity)),
-      isPrivate,
-    });
-    if (!created.isPrivate) {
-      onEnterLobby(created.id);
-      return;
+    if (!trimmed || isLobbyNameTaken(trimmed, halls) || lecturerLimitHit) return;
+    setCreateBusy(true);
+    try {
+      const res = await onCreateLobby({
+        name: trimmed,
+        subjectTag: subject.trim() || 'General',
+        maxCapacity: Math.max(2, Math.min(50, capacity)),
+        isPrivate,
+        createAsRole,
+        lecturerCode: lecturerCode.trim() || undefined,
+      });
+      if (!res.ok || !res.lobby) {
+        setCreateError(res.error ?? 'Could not create lobby.');
+        return;
+      }
+      if (!res.lobby.isPrivate) {
+        onEnterLobby(res.lobby.id);
+        return;
+      }
+      setCreatedLobby(res.lobby);
+      setName('');
+    } finally {
+      setCreateBusy(false);
     }
-    setCreatedLobby(created);
-    setName('');
   };
 
   const handleJoin = () => {
@@ -636,15 +683,17 @@ export function LobbyHubScreen({
             Hi, {userName}
           </h1>
           <p style={{ fontSize: 12.5, color: '#73766E', marginTop: 4 }}>
-            Choose an existing lobby or create your own
+            {isLecturer
+              ? 'Manage and enter only your own lecturer lobby'
+              : 'Choose an existing lobby or create your own'}
           </p>
         </div>
 
-        {/* Pill Segment Tabs */}
+        {/* Pill Segment Tabs (Lecturers only see My Lobby & Create) */}
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(3, 1fr)',
+            gridTemplateColumns: isLecturer ? 'repeat(2, 1fr)' : 'repeat(3, 1fr)',
             gap: 4,
             background: 'rgba(255, 255, 255, 0.7)',
             padding: 4,
@@ -652,11 +701,17 @@ export function LobbyHubScreen({
             border: '1px solid rgba(44, 48, 46, 0.06)',
           }}
         >
-          {([
-            { id: 'browse', label: 'Existing', icon: Users },
-            { id: 'create', label: 'Create', icon: Plus },
-            { id: 'join', label: 'Invite', icon: KeyRound },
-          ] as const).map((t) => {
+          {(isLecturer
+            ? ([
+                { id: 'browse', label: 'My Lobby', icon: GraduationCap },
+                { id: 'create', label: 'Create', icon: Plus },
+              ] as const)
+            : ([
+                { id: 'browse', label: 'Existing', icon: Users },
+                { id: 'create', label: 'Create', icon: Plus },
+                { id: 'join', label: 'Invite', icon: KeyRound },
+              ] as const)
+          ).map((t) => {
             const Icon = t.icon;
             const active = tab === t.id;
             return (
@@ -693,6 +748,38 @@ export function LobbyHubScreen({
         {/* Existing Lobbies */}
         {tab === 'browse' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {visibleLobbies.length === 0 && (
+              <div
+                style={{
+                  background: '#ffffff',
+                  border: '1px solid rgba(44, 48, 46, 0.06)',
+                  borderRadius: 22,
+                  padding: '22px 18px',
+                  textAlign: 'center',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                  alignItems: 'center',
+                  boxShadow: '0 4px 14px rgba(44, 48, 46, 0.04)',
+                }}
+              >
+                <div style={{ fontSize: 14.5, fontWeight: 700, color: '#1E211F' }}>
+                  {isLecturer ? 'No lobby created yet' : 'No lobbies available'}
+                </div>
+                <div style={{ fontSize: 12, color: '#73766E' }}>
+                  {isLecturer
+                    ? 'Lecturers can only access the lobby they create.'
+                    : 'Create a lobby to get started.'}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('create')}
+                  style={{ ...AMBER_BUTTON, width: 'auto', padding: '0 22px', height: 42 }}
+                >
+                  <Plus size={15} /> Create My Lobby
+                </button>
+              </div>
+            )}
             {visibleLobbies.map((lobby) => (
               <div
                 key={lobby.id}
@@ -759,6 +846,103 @@ export function LobbyHubScreen({
         {/* Create New Lobby */}
         {tab === 'create' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {/* Role Checkpoint strictly inside Create Lobby */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <label
+                style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: '#73766E',
+                  display: 'block',
+                  paddingLeft: 4,
+                }}
+              >
+                Creating as
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                {([
+                  { id: 'STUDENT', label: 'Student', Icon: User },
+                  { id: 'STAFF', label: 'Lecturer', Icon: GraduationCap },
+                ] as const).map(({ id, label, Icon }) => {
+                  const active = createAsRole === id;
+                  const disabled = isLecturer && id === 'STUDENT';
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => {
+                        setCreateAsRole(id);
+                        setCreateError(null);
+                      }}
+                      style={{
+                        border: active ? '2px solid #F5AA08' : '1px solid rgba(44, 48, 46, 0.08)',
+                        background: '#fff',
+                        color: '#1E211F',
+                        borderRadius: 999,
+                        height: 44,
+                        fontSize: 12.5,
+                        fontWeight: 700,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6,
+                        opacity: disabled ? 0.45 : 1,
+                        cursor: disabled ? 'not-allowed' : 'pointer',
+                        boxShadow: '0 4px 12px rgba(44,48,46,0.04)',
+                      }}
+                    >
+                      <Icon size={15} color={active ? '#D49A14' : '#73766E'} /> {label}
+                    </button>
+                  );
+                })}
+              </div>
+              {createAsRole === 'STAFF' && (
+                <>
+                  <div style={{ fontSize: 11, color: '#7D5800', fontWeight: 600, paddingLeft: 6 }}>
+                    Lecturers manage only their 1 created lobby, can enter every private meeting inside it, notify students & call anyone to speak.
+                  </div>
+                  {!isLecturer && (
+                    <div style={PILL_INPUT_WRAP}>
+                      <KeyRound size={16} color="#2C302E" style={{ opacity: 0.72, flexShrink: 0 }} />
+                      <input
+                        type="text"
+                        placeholder="Lecturer code (if required)"
+                        value={lecturerCode}
+                        onChange={(e) => setLecturerCode(e.target.value)}
+                        style={PILL_INPUT_STYLE}
+                      />
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {lecturerLimitHit && myOwnedLobby && (
+              <div
+                style={{
+                  background: 'rgba(255, 244, 214, 0.96)',
+                  border: '1.5px solid rgba(245, 170, 8, 0.55)',
+                  borderRadius: 18,
+                  padding: '12px 14px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: '#7D5800' }}>
+                  You already created "{myOwnedLobby.name}". Lecturers can only access and manage 1 lobby.
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onEnterLobby(myOwnedLobby.id)}
+                  style={{ ...AMBER_BUTTON, height: 40, fontSize: 13 }}
+                >
+                  Open {myOwnedLobby.name} <ArrowRight size={14} />
+                </button>
+              </div>
+            )}
+
             <div>
               <label
                 style={{
@@ -922,13 +1106,37 @@ export function LobbyHubScreen({
               </button>
             </div>
 
+            {createError && (
+              <div
+                style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: 'var(--danger)',
+                  background: 'rgba(253,242,240,0.96)',
+                  border: '1px solid rgba(196,78,72,0.45)',
+                  borderRadius: 14,
+                  padding: '8px 12px',
+                }}
+              >
+                {createError}
+              </div>
+            )}
+
             <button
               type="button"
               onClick={handleCreate}
-              disabled={!name.trim() || nameTaken}
-              style={{ ...AMBER_BUTTON, opacity: name.trim() && !nameTaken ? 1 : 0.5, marginTop: 2 }}
+              disabled={!name.trim() || nameTaken || lecturerLimitHit || createBusy}
+              style={{
+                ...AMBER_BUTTON,
+                opacity: name.trim() && !nameTaken && !lecturerLimitHit && !createBusy ? 1 : 0.5,
+                marginTop: 2,
+              }}
             >
-              Create Lobby
+              {createBusy
+                ? 'Creating...'
+                : createAsRole === 'STAFF'
+                  ? 'Create Lecturer Lobby'
+                  : 'Create Lobby'}
             </button>
 
             {createdLobby && createdLobby.isPrivate && createdLobby.inviteCode && (

@@ -3,25 +3,33 @@ import {
   Bell,
   GraduationCap,
   Lock,
+  Megaphone,
   Mic,
+  PhoneCall,
   Plus,
+  Send,
   Trash2,
   Users,
   VolumeX,
   X,
 } from 'lucide-react';
+import type { LivePeerState } from '../net/studyHubNet';
 import { isLobbyNameTaken, suggestAlternativeLobbyNames } from '../world/lobbyNameHelper';
-import { HallSettings, RoomGroupSession, UserRole } from '../world/types';
+import { HallSettings, RoomGroupSession, UserRole, ZONE_META } from '../world/types';
 
 interface LecturerControlModalProps {
   role: UserRole;
   currentUserId: string;
   currentUserName: string;
   halls: HallSettings[];
+  livePeers: LivePeerState[];
   onSelectHall: (id: string) => void;
   onCreateHall: (name: string, subjectTag: string, assignedStudents: number, maxCapacity: number) => void;
   onArchiveHall: (id: string) => void;
   onUpdateHall: (id: string, patch: Partial<HallSettings>) => void;
+  onSendLobbyAlert: (hallId: string, message: string) => void;
+  onCallStudentToSpeak: (hallId: string, peer: LivePeerState, message?: string) => void;
+  onEnterPrivateMeeting: (session: RoomGroupSession) => void;
   onCreateOfficialRoom: (kind: 'MEETING' | 'CO_STUDY', title: string, maxMembers: number) => void;
   sessions: RoomGroupSession[];
   onClose: () => void;
@@ -74,10 +82,14 @@ export function LecturerControlModal({
   currentUserId,
   currentUserName,
   halls,
+  livePeers,
   onSelectHall,
   onCreateHall,
   onArchiveHall,
   onUpdateHall,
+  onSendLobbyAlert,
+  onCallStudentToSpeak,
+  onEnterPrivateMeeting,
   onCreateOfficialRoom,
   sessions,
   onClose,
@@ -95,6 +107,8 @@ export function LecturerControlModal({
   const [newHallSubject, setNewHallSubject] = useState('General');
   const [newHallCap, setNewHallCap] = useState(30);
   const [draftAnnouncement, setDraftAnnouncement] = useState(myHall?.announcement ?? '');
+  const [liveAlertText, setLiveAlertText] = useState('');
+  const [callNote, setCallNote] = useState('');
 
   const [newTitle, setNewTitle] = useState('');
   const [newKind, setNewKind] = useState<'MEETING' | 'CO_STUDY'>('MEETING');
@@ -105,6 +119,14 @@ export function LecturerControlModal({
   }, [myHall?.id, myHall?.announcement]);
 
   const officialRooms = sessions.filter((s) => s.official);
+  const privateMeetings = sessions.filter((s) => s.kind === 'MEETING');
+  const lobbyStudents = myHall
+    ? livePeers.filter(
+        (p) =>
+          p.userId !== currentUserId &&
+          (!p.hallId || p.hallId === myHall.id),
+      )
+    : [];
   const nameTaken = isLobbyNameTaken(newHallName, halls);
   const nameSuggestions = nameTaken ? suggestAlternativeLobbyNames(newHallName, halls) : [];
 
@@ -471,6 +493,154 @@ export function LecturerControlModal({
                 </div>
               )}
             </div>
+
+            {/* Live Lobby Notifications (broadcast to students in this lobby) */}
+            {myHall && (
+              <div style={CARD_STYLE}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Megaphone size={15} color="#D49A14" />
+                  <span style={{ fontSize: 13, fontWeight: 800, color: '#1E211F' }}>
+                    Notify Students in {myHall.name}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: 7 }}>
+                  <input
+                    value={liveAlertText}
+                    onChange={(e) => setLiveAlertText(e.target.value)}
+                    placeholder="Send live popup notification..."
+                    style={{ ...PILL_INPUT, flex: 1 }}
+                  />
+                  <button
+                    disabled={!liveAlertText.trim()}
+                    onClick={() => {
+                      const msg = liveAlertText.trim();
+                      if (!msg) return;
+                      onSendLobbyAlert(myHall.id, msg);
+                      setLiveAlertText('');
+                    }}
+                    style={{
+                      ...AMBER_BTN,
+                      padding: '9px 14px',
+                      fontSize: 12.5,
+                      flexShrink: 0,
+                      opacity: liveAlertText.trim() ? 1 : 0.5,
+                    }}
+                  >
+                    <Send size={13} /> Send
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Pinpoint Student & Call to Lobby to Speak */}
+            {myHall && (
+              <div style={CARD_STYLE}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 13, fontWeight: 800, color: '#1E211F', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <PhoneCall size={14} color="#D49A14" /> Students in Lobby ({lobbyStudents.length})
+                  </span>
+                </div>
+                <input
+                  value={callNote}
+                  onChange={(e) => setCallNote(e.target.value)}
+                  placeholder="Optional message (default: come to lobby & speak)"
+                  style={PILL_INPUT}
+                />
+                {lobbyStudents.length === 0 ? (
+                  <div style={{ fontSize: 12, color: '#73766E', fontWeight: 600, textAlign: 'center', padding: '8px 4px' }}>
+                    No other students online in your lobby right now.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {lobbyStudents.map((peer) => (
+                      <div
+                        key={peer.userId}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          background: '#F8F7F2',
+                          borderRadius: 14,
+                          padding: '8px 10px',
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 12.5, fontWeight: 800, color: '#1E211F', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {peer.displayName}
+                          </div>
+                          <div style={{ fontSize: 11, fontWeight: 600, color: '#6B6E6B' }}>
+                            {ZONE_META[peer.zone]?.shortLabel ?? peer.zone}
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => onCallStudentToSpeak(myHall.id, peer, callNote.trim() || undefined)}
+                          style={{
+                            ...AMBER_BTN,
+                            padding: '6px 12px',
+                            fontSize: 11.5,
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Mic size={12} /> Call to Speak
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Private Meetings in My Lobby (Full Lecturer Access) */}
+            {myHall && (
+              <div style={CARD_STYLE}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 13, fontWeight: 800, color: '#1E211F', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Lock size={14} color="#4E7C57" /> Private Meetings ({privateMeetings.length})
+                  </span>
+                </div>
+                {privateMeetings.length === 0 ? (
+                  <div style={{ fontSize: 12, color: '#73766E', fontWeight: 600, textAlign: 'center', padding: '6px 4px' }}>
+                    No private meetings running right now.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {privateMeetings.map((m) => (
+                      <div
+                        key={m.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          background: '#F8F7F2',
+                          borderRadius: 14,
+                          padding: '8px 10px',
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 12.5, fontWeight: 800, color: '#1E211F' }}>{m.title}</div>
+                          <div style={{ fontSize: 11, fontWeight: 600, color: '#6B6E6B' }}>
+                            Host: {m.hostName} · {m.approvedMembers.length}/{m.maxMembers}
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => onEnterPrivateMeeting(m)}
+                          style={{
+                            ...AMBER_BTN,
+                            padding: '6px 12px',
+                            fontSize: 11.5,
+                            flexShrink: 0,
+                          }}
+                        >
+                          Enter
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Official Session Launcher */}
             <div style={CARD_STYLE}>

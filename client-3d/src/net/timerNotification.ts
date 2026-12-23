@@ -354,3 +354,49 @@ export function showWebCheckInNotification(zoneLabel: string, onClick?: () => vo
     // Ignore blocked notification errors
   }
 }
+
+export function showLobbyAlertNotification(
+  title: string,
+  body: string,
+  urgent = false,
+  onClick?: () => void,
+): void {
+  playWavAlert(urgent ? 'classic_bell' : 'gentle_chime', false, urgent ? 4500 : 2500);
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    desktop
+      .showNotification({
+        title,
+        body,
+        silent: true,
+        urgency: urgent ? 'critical' : 'normal',
+      })
+      .catch(() => {});
+    return;
+  }
+  if (Capacitor.isNativePlatform()) {
+    nativeTimer
+      .previewSound({
+        alertMode: urgent ? 'alarm' : 'sound',
+        soundId: urgent ? 'classic_bell' : 'gentle_chime',
+      })
+      .catch(() => {});
+    return;
+  }
+  if (typeof window === 'undefined' || typeof Notification === 'undefined') return;
+  if (Notification.permission !== 'granted') return;
+  try {
+    const n = new Notification(title, {
+      body,
+      tag: urgent ? 'bervic-lecturer-call' : 'bervic-lobby-alert',
+      requireInteraction: urgent,
+    });
+    n.onclick = () => {
+      window.focus();
+      onClick?.();
+      n.close();
+    };
+  } catch {
+    // Ignore blocked notification errors
+  }
+}

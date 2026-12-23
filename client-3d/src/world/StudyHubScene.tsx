@@ -37,6 +37,7 @@ interface StudyHubSceneProps {
   occupiedSeatIds: Set<string>;
   livePeers: LivePeerState[];
   userRole?: UserRole;
+  isLobbyLecturer?: boolean;
   onLecturerDenied?: () => void;
   onPlayerMove?: (state: {
     x: number;
@@ -784,8 +785,12 @@ function DynamicCoStudyGroups({ roomGroups }: { roomGroups: RoomGroupSession[] }
 
 function MeetingRoomPrivacyShell({
   activeMeeting,
+  isLobbyLecturer,
+  allMeetings,
 }: {
   activeMeeting: RoomGroupSession | null;
+  isLobbyLecturer: boolean;
+  allMeetings: RoomGroupSession[];
 }) {
   const meetingSeats = useMemo(
     () => SEATS.filter((s) => s.zone === 'MEETING_ROOM'),
@@ -828,6 +833,49 @@ function MeetingRoomPrivacyShell({
             }}
           >
             Your Private Meeting: {activeMeeting.title} · {activeMeeting.approvedMembers.length} in room
+          </div>
+        </Html>
+      </group>
+    );
+  }
+
+  // Lobby Lecturer sees cleanly inside every private meeting in their own lobby
+  if (isLobbyLecturer) {
+    const members = allMeetings.flatMap((m) => m.approvedMembers).slice(0, meetingSeats.length);
+    return (
+      <group name="private-meeting-lecturer-view">
+        {members.map((name, idx) => {
+          const seat = meetingSeats[idx];
+          return (
+            <group
+              key={`lec-${name}-${idx}`}
+              position={[seat.position[0], seat.position[1], seat.position[2]]}
+              rotation={[0, seat.yaw, 0]}
+            >
+              <Avatar3D
+                config={makeLearnerConfig(idx + 17, name)}
+                seated
+                isRemote
+                castShadow={false}
+                phaseOffset={(idx * 0.19) % 1}
+              />
+            </group>
+          );
+        })}
+        <Html position={[-15.5, 2.35, 11.0]} center distanceFactor={22} zIndexRange={[5, 0]}>
+          <div
+            style={{
+              background: 'rgba(212, 154, 20, 0.94)',
+              color: '#1E211F',
+              borderRadius: 8,
+              padding: '3px 10px',
+              fontSize: 10.5,
+              fontWeight: 800,
+              whiteSpace: 'nowrap',
+              pointerEvents: 'none',
+            }}
+          >
+            Lecturer Access · {allMeetings.length} active meeting{allMeetings.length === 1 ? '' : 's'}
           </div>
         </Html>
       </group>
@@ -1013,8 +1061,8 @@ export function StudyHubScene(props: StudyHubSceneProps) {
       {SEATS.filter(
         (seat) =>
           seat.zone !== 'CO_STUDY' &&
-          (seat.zone !== 'MEETING_ROOM' || activeMeeting !== null) &&
-          (seat.zone !== 'LECTURER_ROOM' || props.userRole === 'STAFF'),
+          (seat.zone !== 'MEETING_ROOM' || activeMeeting !== null || Boolean(props.isLobbyLecturer)) &&
+          (seat.zone !== 'LECTURER_ROOM' || Boolean(props.isLobbyLecturer)),
       ).map((seat) => {
         const isWaitingDoubt = props.waitingBoothIds.has(seat.seatId);
         const isOccupied = props.occupiedSeatIds.has(seat.seatId);
@@ -1113,7 +1161,11 @@ export function StudyHubScene(props: StudyHubSceneProps) {
       </Suspense>
 
       <Suspense fallback={null}>
-        <MeetingRoomPrivacyShell activeMeeting={activeMeeting} />
+        <MeetingRoomPrivacyShell
+        activeMeeting={activeMeeting}
+        isLobbyLecturer={Boolean(props.isLobbyLecturer)}
+        allMeetings={props.roomGroups.filter((g) => g.kind === 'MEETING')}
+      />
       </Suspense>
 
       <Suspense fallback={null}>
@@ -1172,8 +1224,8 @@ export function StudyHubScene(props: StudyHubSceneProps) {
         dynamicCoStudySeats={dynamicCoStudySeats}
         overflowSeats={props.overflowSeats}
         occupiedSeatIds={props.occupiedSeatIds}
-        hasActiveMeeting={activeMeeting !== null}
-        allowLecturerRoom={props.userRole === 'STAFF'}
+        hasActiveMeeting={activeMeeting !== null || Boolean(props.isLobbyLecturer)}
+        allowLecturerRoom={Boolean(props.isLobbyLecturer)}
         onLecturerDenied={props.onLecturerDenied}
         onPlayerMove={props.onPlayerMove}
         onAutoSitArrive={props.onAutoSitArrive}

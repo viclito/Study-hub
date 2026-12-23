@@ -19,6 +19,7 @@ import { CAMPUS_LEARNERS, RoomGroupSession } from '../world/types';
 interface RoomAccessModalProps {
   kind: 'MEETING' | 'CO_STUDY';
   currentUserName: string;
+  isLobbyLecturer?: boolean;
   sessions: RoomGroupSession[];
   activeMeetingId?: string | null;
   onCreate: (kind: 'MEETING' | 'CO_STUDY', title: string, maxMembers: number, areaId: string) => void;
@@ -35,6 +36,7 @@ interface RoomAccessModalProps {
 export function RoomAccessModal({
   kind,
   currentUserName,
+  isLobbyLecturer = false,
   sessions,
   activeMeetingId,
   onCreate,
@@ -65,8 +67,13 @@ export function RoomAccessModal({
 
   const filtered = sessions.filter((s) => s.kind === kind);
   // Strict privacy for Group Meetings: outsiders CANNOT see other meetings, counts, or attendees!
+  // Exception: the Lecturer who created THIS lobby can see, enter, sit in, and manage EVERY private meeting inside it.
   const myMeetings = filtered.filter(
-    (s) => s.myStatus === 'HOST' || s.myStatus === 'APPROVED' || s.myStatus === 'PENDING',
+    (s) =>
+      isLobbyLecturer ||
+      s.myStatus === 'HOST' ||
+      s.myStatus === 'APPROVED' ||
+      s.myStatus === 'PENDING',
   );
   // Only meetings where the host explicitly shared the invite code with THIS user in-app
   const invitedToMe = filtered.filter(
@@ -552,7 +559,7 @@ export function RoomAccessModal({
             visibleSessions.map((g) => {
               const pending = g.pendingRequests.filter((r) => r.state === 'PENDING');
               const isFull = g.approvedMembers.length >= g.maxMembers;
-              const canEnter = g.myStatus === 'HOST' || g.myStatus === 'APPROVED';
+              const canEnter = isLobbyLecturer || g.myStatus === 'HOST' || g.myStatus === 'APPROVED';
               const shareOpen = shareOpenId === g.id;
               const sharedSet = new Set((g.sharedWith ?? []).map((n) => n.toLowerCase()));
               const approvedSet = new Set(g.approvedMembers.map((n) => n.toLowerCase()));

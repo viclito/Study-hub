@@ -22,7 +22,20 @@ export interface LivePeerState {
   seatId: string | null;
   state: 'IDLE' | 'WALK' | 'SIT';
   avatarConfig?: Partial<AvatarConfig>;
+  hallId?: string | null;
   lastSeenMs: number;
+}
+
+export interface LobbyAlertEvent {
+  id: string;
+  hallId: string;
+  type: 'ANNOUNCEMENT' | 'CALL_STUDENT';
+  senderId: string;
+  senderName: string;
+  targetUserId?: string | null;
+  targetName?: string | null;
+  message: string;
+  timestamp: number;
 }
 
 export interface HallDto {
@@ -48,6 +61,7 @@ export interface AvatarMoveMsg {
   seatId: string | null;
   state: 'IDLE' | 'WALK' | 'SIT';
   avatarConfig?: Partial<AvatarConfig>;
+  hallId?: string;
 }
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? '';
@@ -149,11 +163,20 @@ export async function registerWithPassword(
   email: string,
   password: string,
   rememberMe = true,
+  role: UserRole = 'STUDENT',
+  lecturerCode?: string,
 ): Promise<AuthSession> {
   const res = await fetch(`${API_BASE}/api/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, email, password, displayName: username }),
+    body: JSON.stringify({
+      username,
+      email,
+      password,
+      displayName: username,
+      role,
+      lecturerCode: lecturerCode?.trim() || undefined,
+    }),
   });
   if (!res.ok) {
     throw new Error(await readErrorMessage(res, 'Sign up failed'));
@@ -166,11 +189,17 @@ export async function registerWithPassword(
 export async function loginWithGoogleIdToken(
   idToken: string,
   rememberMe = true,
+  role: UserRole = 'STUDENT',
+  lecturerCode?: string,
 ): Promise<AuthSession> {
   const res = await fetch(`${API_BASE}/api/auth/google/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ idToken }),
+    body: JSON.stringify({
+      idToken,
+      role,
+      lecturerCode: lecturerCode?.trim() || undefined,
+    }),
   });
   if (!res.ok) {
     throw new Error(await readErrorMessage(res, 'Google login rejected by server'));
@@ -257,6 +286,31 @@ export async function archiveHallApi(token: string, id: string): Promise<void> {
   });
 }
 
+export async function updateMyRoleApi(
+  token: string,
+  role: UserRole,
+  lecturerCode?: string,
+): Promise<AuthSession> {
+  const res = await fetch(`${API_BASE}/api/auth/me/role`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      role,
+      lecturerCode: lecturerCode?.trim() || undefined,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, 'Could not update role'));
+  }
+  const session: AuthSession = await res.json();
+  const useLocal = Boolean(window.localStorage.getItem(AUTH_STORAGE_KEY));
+  saveAuthSession(session, useLocal);
+  return session;
+}
+
 export async function saveAvatarApi(token: string, config: AvatarConfig): Promise<void> {
   await fetch(`${API_BASE}/api/auth/me/avatar`, {
     method: 'PATCH',
@@ -320,6 +374,7 @@ export function connectStudyHubStomp(
             seatId: data.seatId ?? null,
             state: (data.state as 'IDLE' | 'WALK' | 'SIT') || 'IDLE',
             avatarConfig: data.avatarConfig ?? undefined,
+            hallId: typeof data.hallId === 'string' ? data.hallId : null,
             lastSeenMs: Date.now(),
           });
         } catch {
@@ -362,4 +417,66 @@ export function publishAvatarMove(client: Client | null, msg: AvatarMoveMsg): vo
     destination: '/app/world.move',
     body: JSON.stringify(msg),
   });
+}
+
+export function subscribeLobbyAlerts(
+  client: Client | null,
+  hallId: string,
+  onAlert: (event: LobbyAlertEvent) => void,
+): () => void {
+  if (!client || !client.connected || !hallId) return () => {};
+  const sub = client.subscribe(`/topic/lobby.${hallId}.alerts`, (frame) => {
+    try {
+      const data = JSON.parse(frame.body) as LobbyAlertEvent;
+      if (data && data.id && data.type) {
+        onAlert(data);
+      }
+    } catch {
+      // Ignore malformed alert payload
+    }
+  });
+  return () => {
+    try {
+      sub.unsubscribe();
+    } catch {
+      // Ignore unsubscribe errors on closed socket
+    }
+  };
+}
+
+export function publishLobbyNotify(
+  client: Client | null,
+  hallId: string,
+  senderName: string,
+  message: string,
+): boolean {
+  if (!client || !client.connected || !hallId || !message.trim()) return false;
+  client.publish({
+    destination: `/app/lobby.${hallId}.notify`,
+    body: JSON.stringify({ senderName, message: message.trim() }),
+  });
+  return true;
+}
+
+export function publishLobbyCallStudent(
+  client: Client | null,
+  hallId: string,
+  payload: {
+    senderName: string;
+    targetUserId?: string;
+    targetName: string;
+    message?: string;
+  },
+): boolean {
+  if (!client || !client.connected || !hallId) return false;
+  client.publish({
+    destination: `/app/lobby.${hallId}.call`,
+    body: JSON.stringify({
+      senderName: payload.senderName,
+      targetUserId: payload.targetUserId,
+      targetName: payload.targetName,
+      message: payload.message?.trim() || 'Please come to the lobby and speak.',
+    }),
+  });
+  return true;
 }
