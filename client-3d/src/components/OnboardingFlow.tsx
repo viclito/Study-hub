@@ -555,7 +555,7 @@ export function LobbyHubScreen({
     const created = onCreateLobby({
       name: trimmed,
       subjectTag: subject.trim() || 'General',
-      maxCapacity: Math.max(2, Math.min(200, capacity)),
+      maxCapacity: Math.max(2, Math.min(50, capacity)),
       isPrivate,
     });
     if (!created.isPrivate) {
@@ -825,13 +825,17 @@ export function LobbyHubScreen({
                   <input
                     type="number"
                     min={2}
-                    max={200}
+                    max={50}
                     value={capacity}
-                    onChange={(e) => setCapacity(Number(e.target.value) || 50)}
+                    onChange={(e) => setCapacity(Math.max(2, Math.min(50, Number(e.target.value) || 50)))}
                     style={PILL_INPUT_STYLE}
                   />
                 </div>
               </div>
+            </div>
+
+            <div style={{ fontSize: 11, color: '#73766E', paddingLeft: 6, marginTop: -4 }}>
+              Capped at 50 seats per lobby for smooth 3D performance. Split larger batches into separate lobbies.
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>

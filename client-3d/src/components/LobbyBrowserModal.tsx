@@ -91,7 +91,7 @@ export function LobbyBrowserModal({
     const created = onCreateLobby({
       name: trimmed,
       subjectTag: subject.trim() || 'General',
-      maxCapacity: Math.max(2, Math.min(200, capacity)),
+      maxCapacity: Math.max(2, Math.min(50, capacity)),
       isPrivate,
     });
     setCreatedLobby(created);
@@ -373,9 +373,9 @@ export function LobbyBrowserModal({
                 <input
                   type="number"
                   min={2}
-                  max={200}
+                  max={50}
                   value={capacity}
-                  onChange={(e) => setCapacity(Number(e.target.value) || 50)}
+                  onChange={(e) => setCapacity(Math.max(2, Math.min(50, Number(e.target.value) || 50)))}
                   style={{
                     width: '100%',
                     padding: '9px 11px',

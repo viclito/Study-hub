@@ -370,7 +370,7 @@ export default function App() {
         subjectTag: payload.subjectTag,
         createdBy: avatarConfigRef.current.displayName || 'Study Learner',
         assignedStudents: 1,
-        maxCapacity: payload.maxCapacity,
+        maxCapacity: Math.max(2, Math.min(MAX_LOBBY_CAPACITY, payload.maxCapacity)),
         examMode: false,
         announcement: '',
         allowStudentGroups: true,
