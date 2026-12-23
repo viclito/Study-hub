@@ -127,8 +127,8 @@ const INITIAL_HALLS: HallSettings[] = [
     id: 'hall-banking',
     name: 'Banking',
     subjectTag: 'Banking',
-    createdBy: 'Faculty Staff',
-    assignedStudents: 30,
+    createdBy: 'bervic Study Center',
+    assignedStudents: 0,
     maxCapacity: 30,
     examMode: false,
     announcement: '',
@@ -139,9 +139,45 @@ const INITIAL_HALLS: HallSettings[] = [
     id: 'hall-ssc',
     name: 'SSC',
     subjectTag: 'SSC',
-    createdBy: 'Faculty Staff',
-    assignedStudents: 20,
-    maxCapacity: 20,
+    createdBy: 'bervic Study Center',
+    assignedStudents: 0,
+    maxCapacity: 30,
+    examMode: false,
+    announcement: '',
+    allowStudentGroups: true,
+    voiceEnabled: true,
+  },
+  {
+    id: 'hall-railways',
+    name: 'Railways',
+    subjectTag: 'Railways',
+    createdBy: 'bervic Study Center',
+    assignedStudents: 0,
+    maxCapacity: 30,
+    examMode: false,
+    announcement: '',
+    allowStudentGroups: true,
+    voiceEnabled: true,
+  },
+  {
+    id: 'hall-tnpsc',
+    name: 'TNPSC',
+    subjectTag: 'TNPSC',
+    createdBy: 'bervic Study Center',
+    assignedStudents: 0,
+    maxCapacity: 30,
+    examMode: false,
+    announcement: '',
+    allowStudentGroups: true,
+    voiceEnabled: true,
+  },
+  {
+    id: 'hall-upsc',
+    name: 'UPSC',
+    subjectTag: 'UPSC',
+    createdBy: 'bervic Study Center',
+    assignedStudents: 0,
+    maxCapacity: 30,
     examMode: false,
     announcement: '',
     allowStudentGroups: true,
@@ -262,7 +298,15 @@ export default function App() {
       const raw = window.localStorage.getItem('studyhub_lobbies_v1');
       if (raw) {
         const parsed = JSON.parse(raw) as HallSettings[];
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          // Ensure all 5 default public lobbies exist alongside any custom user lobbies
+          const existingIds = new Set(parsed.map((h) => h.id));
+          const existingNames = new Set(parsed.map((h) => h.name.trim().toLowerCase()));
+          const missing = INITIAL_HALLS.filter(
+            (def) => !existingIds.has(def.id) && !existingNames.has(def.name.trim().toLowerCase()),
+          );
+          return [...parsed, ...missing];
+        }
       }
     } catch {
       // Fallback to initial lobbies
@@ -507,12 +551,18 @@ export default function App() {
           const cappedRemote = remoteHalls.slice(0, MAX_ATMOSPHERES_PER_STAFF);
           setHalls((prev) => {
             const remoteIds = new Set(cappedRemote.map((h) => h.id));
+            const remoteNames = new Set(cappedRemote.map((h) => h.name.trim().toLowerCase()));
             const localCustom = prev.filter((h) => !remoteIds.has(h.id) && h.id.startsWith('lobby-'));
-            return [...localCustom, ...cappedRemote];
+            const defaultPublic = INITIAL_HALLS.filter(
+              (def) => !remoteIds.has(def.id) && !remoteNames.has(def.name.trim().toLowerCase()),
+            );
+            return [...localCustom, ...cappedRemote, ...defaultPublic];
           });
           setActiveHallId((prevId) => {
             if (prevId && cappedRemote.some((h) => h.id === prevId)) return prevId;
-            if (prevId && prevId.startsWith('lobby-')) return prevId;
+            if (prevId && (prevId.startsWith('lobby-') || INITIAL_HALLS.some((d) => d.id === prevId))) {
+              return prevId;
+            }
             return cappedRemote[0].id;
           });
         }
