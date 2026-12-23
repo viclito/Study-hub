@@ -15,6 +15,7 @@ import {
   User,
   Users,
 } from 'lucide-react';
+import { isLobbyNameTaken, suggestAlternativeLobbyNames } from '../world/lobbyNameHelper';
 import { HallSettings } from '../world/types';
 
 const WARM_SCREEN_BG =
@@ -548,9 +549,12 @@ export function LobbyHubScreen({
     window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
   };
 
+  const nameTaken = isLobbyNameTaken(name, halls);
+  const nameSuggestions = nameTaken ? suggestAlternativeLobbyNames(name, halls) : [];
+
   const handleCreate = () => {
     const trimmed = name.trim();
-    if (!trimmed) return;
+    if (!trimmed || isLobbyNameTaken(trimmed, halls)) return;
     const created = onCreateLobby({
       name: trimmed,
       subjectTag: subject.trim() || 'General',
@@ -768,7 +772,7 @@ export function LobbyHubScreen({
               >
                 Lobby Name
               </label>
-              <div style={PILL_INPUT_WRAP}>
+              <div style={{ ...PILL_INPUT_WRAP, border: nameTaken ? '1.5px solid #F5AA08' : PILL_INPUT_WRAP.border }}>
                 <Users size={16} color="#2C302E" style={{ opacity: 0.72, flexShrink: 0 }} />
                 <input
                   value={name}
@@ -777,6 +781,45 @@ export function LobbyHubScreen({
                   style={PILL_INPUT_STYLE}
                 />
               </div>
+              {nameTaken && (
+                <div
+                  style={{
+                    marginTop: 8,
+                    background: 'rgba(255, 244, 214, 0.96)',
+                    border: '1px solid rgba(245, 170, 8, 0.55)',
+                    borderRadius: 16,
+                    padding: '9px 12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 7,
+                  }}
+                >
+                  <span style={{ fontSize: 11.5, fontWeight: 700, color: '#7D5800' }}>
+                    "{name.trim()}" already exists. Pick a name or type a new one:
+                  </span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {nameSuggestions.map((alt) => (
+                      <button
+                        key={alt}
+                        type="button"
+                        onClick={() => setName(alt)}
+                        style={{
+                          border: '1px solid rgba(245,170,8,0.6)',
+                          background: '#fff',
+                          color: '#1E211F',
+                          borderRadius: 999,
+                          padding: '5px 11px',
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {alt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: 10 }}>
@@ -882,8 +925,8 @@ export function LobbyHubScreen({
             <button
               type="button"
               onClick={handleCreate}
-              disabled={!name.trim()}
-              style={{ ...AMBER_BUTTON, opacity: name.trim() ? 1 : 0.5, marginTop: 2 }}
+              disabled={!name.trim() || nameTaken}
+              style={{ ...AMBER_BUTTON, opacity: name.trim() && !nameTaken ? 1 : 0.5, marginTop: 2 }}
             >
               Create Lobby
             </button>

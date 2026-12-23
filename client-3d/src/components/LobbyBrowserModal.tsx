@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Check, Copy, Globe, KeyRound, Link2, Lock, Plus, Users, X } from 'lucide-react';
+import { isLobbyNameTaken, suggestAlternativeLobbyNames } from '../world/lobbyNameHelper';
 import { HallSettings } from '../world/types';
 
 interface LobbyBrowserModalProps {
@@ -85,9 +86,12 @@ export function LobbyBrowserModal({
     window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
   };
 
+  const nameTaken = isLobbyNameTaken(name, halls);
+  const nameSuggestions = nameTaken ? suggestAlternativeLobbyNames(name, halls) : [];
+
   const handleCreate = () => {
     const trimmed = name.trim();
-    if (!trimmed) return;
+    if (!trimmed || isLobbyNameTaken(trimmed, halls)) return;
     const created = onCreateLobby({
       name: trimmed,
       subjectTag: subject.trim() || 'General',
@@ -345,11 +349,50 @@ export function LobbyBrowserModal({
                   width: '100%',
                   padding: '9px 11px',
                   borderRadius: 10,
-                  border: '1.5px solid var(--border)',
+                  border: nameTaken ? '1.5px solid #F5AA08' : '1.5px solid var(--border)',
                   background: 'var(--card-elevated)',
                   fontSize: 13,
                 }}
               />
+              {nameTaken && (
+                <div
+                  style={{
+                    marginTop: 7,
+                    background: 'rgba(255, 244, 214, 0.96)',
+                    border: '1px solid rgba(245, 170, 8, 0.55)',
+                    borderRadius: 12,
+                    padding: '8px 10px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <span style={{ fontSize: 11.5, fontWeight: 700, color: '#7D5800' }}>
+                    "{name.trim()}" already exists. Pick a name or type a new one:
+                  </span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                    {nameSuggestions.map((alt) => (
+                      <button
+                        key={alt}
+                        type="button"
+                        onClick={() => setName(alt)}
+                        style={{
+                          border: '1px solid rgba(245,170,8,0.6)',
+                          background: '#fff',
+                          color: '#1E211F',
+                          borderRadius: 999,
+                          padding: '4px 10px',
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {alt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: 8 }}>
               <div>
@@ -429,14 +472,14 @@ export function LobbyBrowserModal({
 
             <button
               onClick={handleCreate}
-              disabled={!name.trim()}
+              disabled={!name.trim() || nameTaken}
               style={{
                 border: 'none',
                 borderRadius: 10,
                 padding: '10px 14px',
                 fontSize: 13,
                 fontWeight: 700,
-                background: name.trim() ? 'var(--slate)' : 'rgba(44,48,46,0.2)',
+                background: name.trim() && !nameTaken ? 'var(--slate)' : 'rgba(44,48,46,0.2)',
                 color: '#fff',
               }}
             >
