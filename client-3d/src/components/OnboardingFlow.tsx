@@ -221,7 +221,7 @@ export function SignInScreen({
         {/* Heading */}
         <div style={{ textAlign: 'center', marginBottom: 4 }}>
           <h1 style={{ fontSize: 21, fontWeight: 700, color: '#1E211F', letterSpacing: '-0.02em' }}>
-            {mode === 'login' ? 'Welcome Back to bervic' : 'Create Your bervic Account'}
+            {mode === 'login' ? 'Welcome Back to bervic Study Center' : 'Join bervic Study Center'}
           </h1>
           <p
             style={{

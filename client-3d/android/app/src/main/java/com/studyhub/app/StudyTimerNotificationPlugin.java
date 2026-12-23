@@ -134,7 +134,7 @@ public class StudyTimerNotificationPlugin extends Plugin {
             return;
         }
 
-        String title = call.getString("title", "bervic");
+        String title = call.getString("title", "bervic Study Center");
         String text = call.getString("text", "Session running");
         long elapsedSeconds = 0L;
         Integer rawElapsed = call.getInt("elapsedSeconds", 0);

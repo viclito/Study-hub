@@ -897,8 +897,8 @@ export default function App() {
         if (s.isSessionActive || activeMeeting) {
           const isBreak = !activeMeeting && s.zone === 'LOUNGE';
           const title = activeMeeting
-            ? 'bervic · Meeting'
-            : `bervic · ${ZONE_META[s.zone].shortLabel}`;
+            ? 'bervic Study Center · Meeting'
+            : `bervic Study Center · ${ZONE_META[s.zone].shortLabel}`;
           const text = activeMeeting
             ? 'Meeting timer running'
             : isBreak
@@ -1021,7 +1021,9 @@ export default function App() {
     const s = timerSnapshotRef.current;
     const inMeeting = activeMeetingId !== null;
     const isBreak = !inMeeting && zone === 'LOUNGE';
-    const title = inMeeting ? 'bervic · Meeting' : `bervic · ${ZONE_META[zone].shortLabel}`;
+    const title = inMeeting
+      ? 'bervic Study Center · Meeting'
+      : `bervic Study Center · ${ZONE_META[zone].shortLabel}`;
     const text = inMeeting
       ? 'Meeting timer running'
       : isBreak
@@ -1039,7 +1041,7 @@ export default function App() {
   useEffect(() => {
     const active = enteredLobby && authSession !== null && (isSessionActive || activeMeetingId !== null);
     if (!active) {
-      document.title = 'bervic';
+      document.title = 'bervic Study Center';
       return;
     }
     const inMeeting = activeMeetingId !== null;
@@ -1050,7 +1052,7 @@ export default function App() {
       : isBreak
         ? breakSeconds
         : focusSeconds;
-    document.title = `${formatHms(sec)} · ${label} · bervic`;
+    document.title = `${formatHms(sec)} · ${label} · bervic Study Center`;
   }, [enteredLobby, authSession?.user.id, isSessionActive, activeMeetingId, zone, focusSeconds, breakSeconds, zoneSeconds.MEETING_ROOM]);
 
   // Configurable AFK / Presence Check-In (NEVER interrupts Exam Hall or Meetings)

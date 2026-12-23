@@ -251,7 +251,7 @@ public class MorningAlarmReceiver extends BroadcastReceiver {
                 : goalHours + "h goal";
         String title = repeats == 0 ? "Time to start studying!" : "Come in — study time!";
         String text = repeats == 0
-                ? "Today's target: " + goalText + ". Tap to open bervic."
+                ? "Today's target: " + goalText + ". Tap to open bervic Study Center."
                 : "Reminder #" + (repeats + 1) + " · " + goalText + ". Repeats every 5 min.";
 
         NotificationCompat.Builder builder =
