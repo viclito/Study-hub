@@ -34,6 +34,12 @@ public class UserEntity {
     @Column(name = "avatar_url")
     private String avatarUrl;
 
+    @Column(name = "password_hash", length = 120)
+    private String passwordHash;
+
+    @Column(name = "username", unique = true, length = 60)
+    private String username;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "avatar_config", nullable = false)
     private Map<String, Object> avatarConfig = new HashMap<>();
@@ -84,6 +90,10 @@ public class UserEntity {
     public void setDisplayName(String displayName) { this.displayName = displayName; }
     public String getAvatarUrl() { return avatarUrl; }
     public void setAvatarUrl(String avatarUrl) { this.avatarUrl = avatarUrl; }
+    public String getPasswordHash() { return passwordHash; }
+    public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
+    public String getUsername() { return username; }
+    public void setUsername(String username) { this.username = username; }
     public Map<String, Object> getAvatarConfig() { return avatarConfig; }
     public void setAvatarConfig(Map<String, Object> avatarConfig) { this.avatarConfig = avatarConfig; }
     public int getHelperPoints() { return helperPoints; }

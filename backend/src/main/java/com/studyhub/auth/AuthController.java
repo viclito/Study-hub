@@ -3,13 +3,19 @@ package com.studyhub.auth;
 import com.studyhub.auth.GoogleTokenVerifierService.GoogleProfile;
 import com.studyhub.auth.JwtTokenService.AuthenticatedUser;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -25,17 +31,20 @@ public class AuthController {
     private final GoogleTokenVerifierService googleVerifier;
     private final UserRepository userRepository;
     private final JwtTokenService jwtTokenService;
+    private final PasswordEncoder passwordEncoder;
     private final boolean allowGuest;
 
     public AuthController(
             GoogleTokenVerifierService googleVerifier,
             UserRepository userRepository,
             JwtTokenService jwtTokenService,
+            PasswordEncoder passwordEncoder,
             @Value("${app.auth.allow-guest:false}") boolean allowGuest
     ) {
         this.googleVerifier = googleVerifier;
         this.userRepository = userRepository;
         this.jwtTokenService = jwtTokenService;
+        this.passwordEncoder = passwordEncoder;
         this.allowGuest = allowGuest;
     }
 
@@ -77,6 +86,67 @@ public class AuthController {
                 });
         String jwt = jwtTokenService.issueToken(user);
         return new AuthResponse(jwt, UserSummary.from(user));
+    }
+
+    @PostMapping("/register")
+    @Transactional
+    public AuthResponse register(@Valid @RequestBody RegisterRequest request) {
+        String email = request.email().trim().toLowerCase(Locale.ROOT);
+        String displayRaw = request.username().trim();
+        String username = displayRaw.toLowerCase(Locale.ROOT);
+        if (!username.matches("^[a-z0-9._-]{3,30}$")) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Username must be 3-30 characters (letters, numbers, dot, dash, underscore)."
+            );
+        }
+        if (userRepository.findByEmailIgnoreCase(email).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "An account with this email already exists.");
+        }
+        if (userRepository.findByUsernameIgnoreCase(username).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "That username is already taken.");
+        }
+        String displayName = (request.displayName() != null && !request.displayName().isBlank())
+                ? request.displayName().trim()
+                : displayRaw;
+        UserEntity user = new UserEntity(
+                UUID.randomUUID(),
+                "local:" + UUID.randomUUID(),
+                email,
+                displayName,
+                null
+        );
+        user.setUsername(username);
+        user.setPasswordHash(passwordEncoder.encode(request.password()));
+        user = userRepository.save(user);
+        return new AuthResponse(jwtTokenService.issueToken(user), UserSummary.from(user));
+    }
+
+    @PostMapping("/login")
+    public AuthResponse login(@Valid @RequestBody PasswordLoginRequest request) {
+        String id = request.identifier().trim();
+        UserEntity user = id.contains("@")
+                ? userRepository.findByEmailIgnoreCase(id).orElse(null)
+                : userRepository.findByUsernameIgnoreCase(id).orElse(null);
+        if (user == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid username/email or password.");
+        }
+        if (user.getPasswordHash() == null || user.getPasswordHash().isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "This account uses Google Sign-In. Tap Google below."
+            );
+        }
+        if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid username/email or password.");
+        }
+        return new AuthResponse(jwtTokenService.issueToken(user), UserSummary.from(user));
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Map<String, String>> handleStatusError(ResponseStatusException ex) {
+        String reason = ex.getReason() != null ? ex.getReason() : ex.getStatusCode().toString();
+        return ResponseEntity.status(ex.getStatusCode()).body(Map.of("message", reason));
     }
 
     @PostMapping("/google/token")
@@ -133,6 +203,18 @@ public class AuthController {
     }
 
     public record GuestLoginRequest(String clientKey, String displayName, String role) {}
+
+    public record RegisterRequest(
+            @NotBlank @Size(min = 3, max = 30) String username,
+            @NotBlank @Email String email,
+            @NotBlank @Size(min = 6, max = 100) String password,
+            String displayName
+    ) {}
+
+    public record PasswordLoginRequest(
+            @NotBlank String identifier,
+            @NotBlank String password
+    ) {}
 
     public record IdTokenRequest(@NotBlank String idToken) {}
 

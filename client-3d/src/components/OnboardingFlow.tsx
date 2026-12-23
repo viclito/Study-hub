@@ -1,17 +1,106 @@
-import { useState } from 'react';
+import { FormEvent, useState } from 'react';
 import {
   ArrowRight,
   Check,
   Copy,
+  Eye,
+  EyeOff,
   Globe,
   KeyRound,
   Link2,
   Lock,
   LogOut,
+  Mail,
   Plus,
+  User,
   Users,
 } from 'lucide-react';
 import { HallSettings } from '../world/types';
+
+const WARM_SCREEN_BG =
+  'radial-gradient(115% 65% at 12% 0%, #f1e6b8 0%, rgba(241,230,184,0) 60%), radial-gradient(105% 70% at 92% 4%, #dceadf 0%, rgba(220,234,223,0) 58%), linear-gradient(180deg, #f4f1e6 0%, #eceee8 52%, #e6ebe3 100%)';
+
+const PILL_INPUT_WRAP: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 10,
+  background: '#ffffff',
+  borderRadius: 999,
+  padding: '0 16px',
+  height: 48,
+  border: '1px solid rgba(44, 48, 46, 0.06)',
+  boxShadow: '0 4px 14px rgba(44, 48, 46, 0.04)',
+};
+
+const PILL_INPUT_STYLE: React.CSSProperties = {
+  flex: 1,
+  minWidth: 0,
+  border: 'none',
+  outline: 'none',
+  background: 'transparent',
+  fontSize: 13.5,
+  color: '#1E211F',
+  fontWeight: 500,
+};
+
+const AMBER_BUTTON: React.CSSProperties = {
+  width: '100%',
+  border: 'none',
+  background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+  color: '#1E211F',
+  borderRadius: 999,
+  height: 48,
+  padding: '0 20px',
+  fontSize: 14.5,
+  fontWeight: 700,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 8,
+  boxShadow: '0 8px 20px rgba(245, 170, 8, 0.24)',
+};
+
+function StudyHubLogo({ size = 48 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true">
+      <rect
+        x="7"
+        y="8"
+        width="26"
+        height="32"
+        rx="7"
+        stroke="#A97C10"
+        strokeWidth="3.5"
+      />
+      <rect x="19" y="16" width="18" height="4.2" rx="2.1" fill="#D49B12" />
+      <rect x="15" y="23.4" width="25" height="4.2" rx="2.1" fill="#E8B01E" />
+      <rect x="21" y="30.8" width="14" height="4.2" rx="2.1" fill="#A97C10" />
+    </svg>
+  );
+}
+
+function GoogleGIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.5 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46c-.28 1.5-1.12 2.77-2.39 3.62v3.01h3.87c2.26-2.08 3.56-5.15 3.56-8.84z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.07 7.94-2.9l-3.87-3.01c-1.07.72-2.45 1.15-4.07 1.15-3.13 0-5.78-2.11-6.73-4.96H1.28v3.11C3.26 21.3 7.31 24 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.27 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.37-2.28V6.61H1.28A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.28 5.39l3.99-3.11z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.28 6.61l3.99 3.11c.95-2.85 3.6-4.97 6.73-4.97z"
+      />
+    </svg>
+  );
+}
 
 function buildInviteLink(code: string): string {
   const origin =
@@ -51,70 +140,125 @@ async function copyTextSafe(text: string): Promise<void> {
 interface SignInScreenProps {
   busy: boolean;
   error: string | null;
-  onGoogleSignIn: () => void;
+  onGoogleSignIn: (rememberMe: boolean) => void;
+  onPasswordLogin: (identifier: string, password: string, rememberMe: boolean) => void;
+  onPasswordRegister: (username: string, email: string, password: string, rememberMe: boolean) => void;
   onClearError: () => void;
 }
 
-export function SignInScreen({ busy, error, onGoogleSignIn, onClearError }: SignInScreenProps) {
+export function SignInScreen({
+  busy,
+  error,
+  onGoogleSignIn,
+  onPasswordLogin,
+  onPasswordRegister,
+  onClearError,
+}: SignInScreenProps) {
+  const [mode, setMode] = useState<'login' | 'signup'>('login');
+  const [username, setUsername] = useState('');
+  const [emailOrUser, setEmailOrUser] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPw, setShowPw] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  const activeError = localError || error;
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    setLocalError(null);
+    onClearError();
+
+    if (mode === 'login') {
+      if (!emailOrUser.trim() || !password) {
+        setLocalError('Enter your username or email and password.');
+        return;
+      }
+      onPasswordLogin(emailOrUser.trim(), password, rememberMe);
+    } else {
+      if (username.trim().length < 3) {
+        setLocalError('Username must be at least 3 characters.');
+        return;
+      }
+      if (!emailOrUser.trim().includes('@')) {
+        setLocalError('Enter a valid email address.');
+        return;
+      }
+      if (password.length < 6) {
+        setLocalError('Password must be at least 6 characters.');
+        return;
+      }
+      onPasswordRegister(username.trim(), emailOrUser.trim(), password, rememberMe);
+    }
+  };
+
   return (
     <div
       style={{
         width: '100%',
         height: '100%',
-        background: 'linear-gradient(160deg, #faf6f0 0%, #efe5d5 100%)',
+        overflowY: 'auto',
+        background: WARM_SCREEN_BG,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: 20,
+        padding: '28px 24px',
       }}
     >
-      <div
+      <form
+        onSubmit={handleSubmit}
         style={{
-          width: 'min(400px, 100%)',
-          background: 'var(--card-elevated)',
-          border: '1.5px solid var(--border)',
-          borderRadius: 24,
-          padding: '32px 24px',
+          width: 'min(360px, 100%)',
           display: 'flex',
           flexDirection: 'column',
-          alignItems: 'center',
-          gap: 18,
-          boxShadow: '0 16px 40px rgba(44, 48, 46, 0.08)',
+          gap: 14,
         }}
       >
+        {/* Logo & Wordmark */}
         <div
           style={{
-            width: 60,
-            height: 60,
-            borderRadius: 18,
-            background: 'var(--slate)',
-            color: '#fff',
             display: 'flex',
+            flexDirection: 'column',
             alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: 26,
-            fontWeight: 800,
+            gap: 4,
+            marginBottom: 4,
           }}
         >
-          S
+          <StudyHubLogo size={50} />
+          <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.02em' }}>
+            <span style={{ color: '#D49A14' }}>Study</span>
+            <span style={{ color: '#2C302E' }}>Hub</span>
+          </div>
         </div>
 
-        <div style={{ textAlign: 'center' }}>
-          <h1 style={{ fontSize: 24, fontWeight: 800, color: 'var(--ink)' }}>StudyHub 3D</h1>
-          <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', marginTop: 6 }}>
-            Sign in to enter study lobbies and focus together in real time.
+        {/* Heading */}
+        <div style={{ textAlign: 'center', marginBottom: 4 }}>
+          <h1 style={{ fontSize: 21, fontWeight: 700, color: '#1E211F', letterSpacing: '-0.02em' }}>
+            {mode === 'login' ? 'Welcome Back to StudyHub' : 'Create Your StudyHub Account'}
+          </h1>
+          <p
+            style={{
+              fontSize: 12.5,
+              lineHeight: 1.4,
+              color: '#73766E',
+              marginTop: 5,
+            }}
+          >
+            {mode === 'login'
+              ? 'Enter your username & password to continue'
+              : 'Pick a username, email & password to join'}
           </p>
         </div>
 
-        {error && (
+        {/* Error banner */}
+        {activeError && (
           <div
             style={{
-              width: '100%',
-              background: '#fdf2f0',
-              border: '1.5px solid var(--danger)',
+              background: 'rgba(253, 242, 240, 0.96)',
+              border: '1px solid rgba(196, 78, 72, 0.5)',
               color: 'var(--danger)',
-              borderRadius: 12,
-              padding: '10px 12px',
+              borderRadius: 16,
+              padding: '9px 14px',
               fontSize: 12,
               fontWeight: 600,
               display: 'flex',
@@ -123,15 +267,20 @@ export function SignInScreen({ busy, error, onGoogleSignIn, onClearError }: Sign
               gap: 8,
             }}
           >
-            <span>{error}</span>
+            <span>{activeError}</span>
             <button
-              onClick={onClearError}
+              type="button"
+              onClick={() => {
+                setLocalError(null);
+                onClearError();
+              }}
               style={{
                 border: 'none',
                 background: 'transparent',
                 color: 'var(--danger)',
                 fontSize: 16,
                 fontWeight: 700,
+                flexShrink: 0,
               }}
             >
               ×
@@ -139,45 +288,215 @@ export function SignInScreen({ busy, error, onGoogleSignIn, onClearError }: Sign
           </div>
         )}
 
+        {/* Username (only on Sign up) */}
+        {mode === 'signup' && (
+          <div>
+            <label
+              style={{
+                fontSize: 12,
+                fontWeight: 600,
+                color: '#73766E',
+                display: 'block',
+                marginBottom: 6,
+                paddingLeft: 4,
+              }}
+            >
+              Username
+            </label>
+            <div style={PILL_INPUT_WRAP}>
+              <User size={17} color="#2C302E" style={{ opacity: 0.78, flexShrink: 0 }} />
+              <input
+                type="text"
+                autoComplete="username"
+                placeholder="Choose a username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                style={PILL_INPUT_STYLE}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Email / Username */}
+        <div>
+          <label
+            style={{
+              fontSize: 12,
+              fontWeight: 600,
+              color: '#73766E',
+              display: 'block',
+              marginBottom: 6,
+              paddingLeft: 4,
+            }}
+          >
+            {mode === 'login' ? 'Email or Username' : 'Email'}
+          </label>
+          <div style={PILL_INPUT_WRAP}>
+            <Mail size={17} color="#2C302E" style={{ opacity: 0.78, flexShrink: 0 }} />
+            <input
+              type={mode === 'signup' ? 'email' : 'text'}
+              autoComplete={mode === 'signup' ? 'email' : 'username'}
+              placeholder={mode === 'login' ? 'Email or username' : 'Email address'}
+              value={emailOrUser}
+              onChange={(e) => setEmailOrUser(e.target.value)}
+              style={PILL_INPUT_STYLE}
+            />
+          </div>
+        </div>
+
+        {/* Password */}
+        <div>
+          <label
+            style={{
+              fontSize: 12,
+              fontWeight: 600,
+              color: '#73766E',
+              display: 'block',
+              marginBottom: 6,
+              paddingLeft: 4,
+            }}
+          >
+            Password
+          </label>
+          <div style={PILL_INPUT_WRAP}>
+            <Lock size={17} color="#2C302E" style={{ opacity: 0.78, flexShrink: 0 }} />
+            <input
+              type={showPw ? 'text' : 'password'}
+              autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+              placeholder={mode === 'signup' ? 'At least 6 characters' : 'Enter password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              style={PILL_INPUT_STYLE}
+            />
+            <button
+              type="button"
+              onClick={() => setShowPw((v) => !v)}
+              aria-label={showPw ? 'Hide password' : 'Show password'}
+              style={{
+                border: 'none',
+                background: 'transparent',
+                color: '#73766E',
+                display: 'flex',
+                padding: 2,
+              }}
+            >
+              {showPw ? <Eye size={17} /> : <EyeOff size={17} />}
+            </button>
+          </div>
+        </div>
+
+        {/* Remember me */}
+        <label
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            fontSize: 12.5,
+            color: '#4F524C',
+            fontWeight: 500,
+            paddingLeft: 4,
+            cursor: 'pointer',
+            alignSelf: 'flex-start',
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={rememberMe}
+            onChange={(e) => setRememberMe(e.target.checked)}
+            style={{
+              width: 15,
+              height: 15,
+              accentColor: '#F5AA08',
+              borderRadius: 4,
+            }}
+          />
+          Remember me
+        </label>
+
+        {/* Primary Golden Pill CTA */}
         <button
-          onClick={onGoogleSignIn}
+          type="submit"
+          disabled={busy}
+          style={{ ...AMBER_BUTTON, opacity: busy ? 0.65 : 1, marginTop: 2 }}
+        >
+          {busy
+            ? mode === 'login'
+              ? 'Logging in...'
+              : 'Creating account...'
+            : mode === 'login'
+              ? 'Log In'
+              : 'Sign Up'}
+        </button>
+
+        {/* OR Divider */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            margin: '4px 0',
+          }}
+        >
+          <span style={{ flex: 1, height: 1, background: 'rgba(44, 48, 46, 0.12)' }} />
+          <span style={{ fontSize: 11.5, fontWeight: 600, color: '#73766E' }}>OR</span>
+          <span style={{ flex: 1, height: 1, background: 'rgba(44, 48, 46, 0.12)' }} />
+        </div>
+
+        {/* Google Pill Button (Apple intentionally excluded) */}
+        <button
+          type="button"
+          onClick={() => onGoogleSignIn(rememberMe)}
           disabled={busy}
           style={{
             width: '100%',
-            border: '1.5px solid var(--border)',
-            background: '#fff',
-            color: 'var(--ink)',
-            borderRadius: 14,
-            padding: '13px 16px',
-            fontSize: 14.5,
-            fontWeight: 700,
+            border: '1px solid rgba(44, 48, 46, 0.06)',
+            background: '#ffffff',
+            color: '#1E211F',
+            borderRadius: 999,
+            height: 46,
+            fontSize: 14,
+            fontWeight: 600,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             gap: 10,
             opacity: busy ? 0.65 : 1,
-            boxShadow: '0 4px 12px rgba(44, 48, 46, 0.06)',
+            boxShadow: '0 4px 14px rgba(44, 48, 46, 0.05)',
           }}
         >
-          <span
+          <GoogleGIcon size={18} />
+          Google
+        </button>
+
+        {/* Bottom Switch Link */}
+        <div
+          style={{
+            textAlign: 'center',
+            fontSize: 12.5,
+            color: '#73766E',
+            marginTop: 12,
+          }}
+        >
+          {mode === 'login' ? "Haven't any account? " : 'Already have an account? '}
+          <button
+            type="button"
+            onClick={() => {
+              setMode((m) => (m === 'login' ? 'signup' : 'login'));
+              setLocalError(null);
+              onClearError();
+            }}
             style={{
-              width: 22,
-              height: 22,
-              borderRadius: '50%',
-              background: '#4285F4',
-              color: '#fff',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: 13,
-              fontWeight: 800,
+              border: 'none',
+              background: 'transparent',
+              color: '#D49A14',
+              fontWeight: 700,
+              fontSize: 12.5,
             }}
           >
-            G
-          </span>
-          {busy ? 'Signing in...' : 'Continue with Google'}
-        </button>
-      </div>
+            {mode === 'login' ? 'Sign up' : 'Log in'}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }
@@ -267,62 +586,78 @@ export function LobbyHubScreen({
       style={{
         width: '100%',
         height: '100%',
-        background: 'linear-gradient(160deg, #faf6f0 0%, #efe5d5 100%)',
+        overflowY: 'auto',
+        background: WARM_SCREEN_BG,
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: 14,
+        padding: '24px 20px',
       }}
     >
       <div
         style={{
-          width: 'min(540px, 100%)',
-          maxHeight: '92dvh',
-          overflowY: 'auto',
-          background: 'var(--card-elevated)',
-          border: '1.5px solid var(--border)',
-          borderRadius: 22,
-          padding: 18,
+          width: 'min(420px, 100%)',
           display: 'flex',
           flexDirection: 'column',
-          gap: 14,
-          boxShadow: '0 16px 40px rgba(44, 48, 46, 0.08)',
+          gap: 16,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <h1 style={{ fontSize: 19, fontWeight: 800, color: 'var(--ink)' }}>
-              Welcome, {userName}
-            </h1>
-            <p style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-              Choose an existing lobby or create a new one
-            </p>
+        {/* Top bar: Brand + Sign out */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <StudyHubLogo size={30} />
+            <span style={{ fontSize: 16, fontWeight: 800, letterSpacing: '-0.02em' }}>
+              <span style={{ color: '#D49A14' }}>Study</span>
+              <span style={{ color: '#2C302E' }}>Hub</span>
+            </span>
           </div>
           <button
             onClick={onSignOut}
             style={{
-              border: '1px solid var(--danger)',
-              background: 'rgba(196,78,72,0.08)',
-              color: 'var(--danger)',
-              borderRadius: 10,
-              padding: '6px 10px',
+              border: '1px solid rgba(44, 48, 46, 0.1)',
+              background: '#fff',
+              color: '#C44E48',
+              borderRadius: 999,
+              padding: '6px 12px',
               fontSize: 11.5,
               fontWeight: 700,
               display: 'inline-flex',
               alignItems: 'center',
               gap: 5,
+              boxShadow: '0 2px 8px rgba(44,48,46,0.04)',
             }}
           >
             <LogOut size={13} /> Sign out
           </button>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+        {/* Heading */}
+        <div style={{ textAlign: 'center', margin: '2px 0' }}>
+          <h1 style={{ fontSize: 21, fontWeight: 700, color: '#1E211F', letterSpacing: '-0.02em' }}>
+            Hi, {userName}
+          </h1>
+          <p style={{ fontSize: 12.5, color: '#73766E', marginTop: 4 }}>
+            Choose an existing lobby or create your own
+          </p>
+        </div>
+
+        {/* Pill Segment Tabs */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, 1fr)',
+            gap: 4,
+            background: 'rgba(255, 255, 255, 0.7)',
+            padding: 4,
+            borderRadius: 999,
+            border: '1px solid rgba(44, 48, 46, 0.06)',
+          }}
+        >
           {([
             { id: 'browse', label: 'Existing', icon: Users },
-            { id: 'create', label: 'Create New', icon: Plus },
-            { id: 'join', label: 'Invite Code', icon: KeyRound },
+            { id: 'create', label: 'Create', icon: Plus },
+            { id: 'join', label: 'Invite', icon: KeyRound },
           ] as const).map((t) => {
             const Icon = t.icon;
             const active = tab === t.id;
@@ -335,10 +670,12 @@ export function LobbyHubScreen({
                   setJoinError(null);
                 }}
                 style={{
-                  border: active ? '1.5px solid var(--slate)' : '1.5px solid var(--border)',
-                  background: active ? 'var(--slate)' : '#fff',
-                  color: active ? '#fff' : 'var(--ink)',
-                  borderRadius: 11,
+                  border: 'none',
+                  background: active
+                    ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)'
+                    : 'transparent',
+                  color: active ? '#1E211F' : '#6F726A',
+                  borderRadius: 999,
                   padding: '9px 6px',
                   fontSize: 12,
                   fontWeight: 700,
@@ -346,6 +683,7 @@ export function LobbyHubScreen({
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: 5,
+                  boxShadow: active ? '0 4px 12px rgba(245,170,8,0.22)' : 'none',
                 }}
               >
                 <Icon size={14} /> {t.label}
@@ -354,180 +692,200 @@ export function LobbyHubScreen({
           })}
         </div>
 
+        {/* Existing Lobbies */}
         {tab === 'browse' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {visibleLobbies.map((lobby) => (
               <div
                 key={lobby.id}
                 style={{
-                  background: 'var(--paper)',
-                  border: '1.5px solid var(--border)',
-                  borderRadius: 14,
-                  padding: 12,
+                  background: '#ffffff',
+                  border: '1px solid rgba(44, 48, 46, 0.06)',
+                  borderRadius: 22,
+                  padding: '13px 16px',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 10,
+                  gap: 12,
+                  boxShadow: '0 4px 14px rgba(44, 48, 46, 0.04)',
                 }}
               >
+                <div
+                  style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: 14,
+                    background: lobby.isPrivate
+                      ? 'rgba(245, 170, 8, 0.14)'
+                      : 'rgba(93, 138, 102, 0.14)',
+                    color: lobby.isPrivate ? '#C48A06' : '#4E7C57',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  {lobby.isPrivate ? <Lock size={17} /> : <Globe size={17} />}
+                </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 14.5, fontWeight: 700 }}>{lobby.name}</span>
-                    <span
-                      style={{
-                        fontSize: 10,
-                        fontWeight: 700,
-                        padding: '2px 7px',
-                        borderRadius: 99,
-                        background: lobby.isPrivate ? 'rgba(217,130,69,0.16)' : 'rgba(93,138,102,0.16)',
-                        color: lobby.isPrivate ? 'var(--terracotta)' : 'var(--sage)',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 3,
-                      }}
-                    >
-                      {lobby.isPrivate ? <Lock size={10} /> : <Globe size={10} />}
-                      {lobby.isPrivate ? 'Private' : 'Public'}
-                    </span>
+                  <div style={{ fontSize: 14.5, fontWeight: 700, color: '#1E211F' }}>
+                    {lobby.name}
                   </div>
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
-                    {lobby.subjectTag} · Max {lobby.maxCapacity} learners
+                  <div style={{ fontSize: 11.5, color: '#73766E', marginTop: 1 }}>
+                    {lobby.isPrivate ? 'Private' : 'Public'} · {lobby.subjectTag} · Max {lobby.maxCapacity}
                   </div>
                 </div>
                 <button
                   onClick={() => onEnterLobby(lobby.id)}
                   style={{
                     border: 'none',
-                    borderRadius: 10,
-                    padding: '9px 14px',
+                    borderRadius: 999,
+                    padding: '9px 16px',
                     fontSize: 12.5,
                     fontWeight: 700,
-                    background: 'var(--sage)',
-                    color: '#fff',
+                    background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+                    color: '#1E211F',
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: 4,
+                    flexShrink: 0,
+                    boxShadow: '0 4px 12px rgba(245,170,8,0.2)',
                   }}
                 >
-                  Enter <ArrowRight size={14} />
+                  Enter <ArrowRight size={13} />
                 </button>
               </div>
             ))}
           </div>
         )}
 
+        {/* Create New Lobby */}
         {tab === 'create' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div>
-              <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>
+              <label
+                style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: '#73766E',
+                  display: 'block',
+                  marginBottom: 6,
+                  paddingLeft: 4,
+                }}
+              >
                 Lobby Name
               </label>
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g., Banking Evening Batch"
-                style={{
-                  width: '100%',
-                  padding: '10px 12px',
-                  borderRadius: 10,
-                  border: '1.5px solid var(--border)',
-                  background: '#fff',
-                  fontSize: 13.5,
-                }}
-              />
+              <div style={PILL_INPUT_WRAP}>
+                <Users size={16} color="#2C302E" style={{ opacity: 0.72, flexShrink: 0 }} />
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g., Banking Evening Batch"
+                  style={PILL_INPUT_STYLE}
+                />
+              </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 100px', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: 10 }}>
               <div>
-                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>
+                <label
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: '#73766E',
+                    display: 'block',
+                    marginBottom: 6,
+                    paddingLeft: 4,
+                  }}
+                >
                   Subject
                 </label>
-                <input
-                  value={subject}
-                  onChange={(e) => setSubject(e.target.value)}
-                  placeholder="General"
-                  style={{
-                    width: '100%',
-                    padding: '10px 12px',
-                    borderRadius: 10,
-                    border: '1.5px solid var(--border)',
-                    background: '#fff',
-                    fontSize: 13.5,
-                  }}
-                />
+                <div style={PILL_INPUT_WRAP}>
+                  <input
+                    value={subject}
+                    onChange={(e) => setSubject(e.target.value)}
+                    placeholder="General"
+                    style={PILL_INPUT_STYLE}
+                  />
+                </div>
               </div>
               <div>
-                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>
-                  Max Seats
-                </label>
-                <input
-                  type="number"
-                  min={2}
-                  max={200}
-                  value={capacity}
-                  onChange={(e) => setCapacity(Number(e.target.value) || 50)}
+                <label
                   style={{
-                    width: '100%',
-                    padding: '10px 12px',
-                    borderRadius: 10,
-                    border: '1.5px solid var(--border)',
-                    background: '#fff',
-                    fontSize: 13.5,
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: '#73766E',
+                    display: 'block',
+                    marginBottom: 6,
+                    paddingLeft: 4,
                   }}
-                />
+                >
+                  Seats
+                </label>
+                <div style={PILL_INPUT_WRAP}>
+                  <input
+                    type="number"
+                    min={2}
+                    max={200}
+                    value={capacity}
+                    onChange={(e) => setCapacity(Number(e.target.value) || 50)}
+                    style={PILL_INPUT_STYLE}
+                  />
+                </div>
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               <button
+                type="button"
                 onClick={() => setIsPrivate(false)}
                 style={{
-                  border: !isPrivate ? '2px solid var(--sage)' : '1.5px solid var(--border)',
-                  background: !isPrivate ? 'rgba(93,138,102,0.14)' : '#fff',
-                  color: 'var(--ink)',
-                  borderRadius: 10,
-                  padding: '9px 8px',
-                  fontSize: 12,
+                  border: !isPrivate
+                    ? '2px solid #F5AA08'
+                    : '1px solid rgba(44, 48, 46, 0.08)',
+                  background: '#fff',
+                  color: '#1E211F',
+                  borderRadius: 999,
+                  height: 44,
+                  fontSize: 12.5,
                   fontWeight: 700,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: 5,
+                  gap: 6,
+                  boxShadow: '0 4px 12px rgba(44,48,46,0.04)',
                 }}
               >
-                <Globe size={14} /> Public
+                <Globe size={15} color={!isPrivate ? '#D49A14' : '#73766E'} /> Public
               </button>
               <button
+                type="button"
                 onClick={() => setIsPrivate(true)}
                 style={{
-                  border: isPrivate ? '2px solid var(--terracotta)' : '1.5px solid var(--border)',
-                  background: isPrivate ? 'rgba(217,130,69,0.14)' : '#fff',
-                  color: 'var(--ink)',
-                  borderRadius: 10,
-                  padding: '9px 8px',
-                  fontSize: 12,
+                  border: isPrivate
+                    ? '2px solid #F5AA08'
+                    : '1px solid rgba(44, 48, 46, 0.08)',
+                  background: '#fff',
+                  color: '#1E211F',
+                  borderRadius: 999,
+                  height: 44,
+                  fontSize: 12.5,
                   fontWeight: 700,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: 5,
+                  gap: 6,
+                  boxShadow: '0 4px 12px rgba(44,48,46,0.04)',
                 }}
               >
-                <Lock size={14} /> Private
+                <Lock size={15} color={isPrivate ? '#D49A14' : '#73766E'} /> Private
               </button>
             </div>
 
             <button
+              type="button"
               onClick={handleCreate}
               disabled={!name.trim()}
-              style={{
-                border: 'none',
-                borderRadius: 12,
-                padding: '11px 16px',
-                fontSize: 13.5,
-                fontWeight: 700,
-                background: name.trim() ? 'var(--slate)' : 'rgba(44,48,46,0.2)',
-                color: '#fff',
-              }}
+              style={{ ...AMBER_BUTTON, opacity: name.trim() ? 1 : 0.5, marginTop: 2 }}
             >
               Create Lobby
             </button>
@@ -535,29 +893,30 @@ export function LobbyHubScreen({
             {createdLobby && createdLobby.isPrivate && createdLobby.inviteCode && (
               <div
                 style={{
-                  background: 'rgba(93,138,102,0.12)',
-                  border: '1.5px solid rgba(93,138,102,0.4)',
-                  borderRadius: 12,
-                  padding: 12,
+                  background: '#fff',
+                  border: '1.5px solid #F5AA08',
+                  borderRadius: 20,
+                  padding: 14,
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 8,
+                  boxShadow: '0 6px 18px rgba(245,170,8,0.12)',
                 }}
               >
-                <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--sage)' }}>
-                  Private Lobby Ready! Share invite:
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: '#B58412' }}>
+                  Private Lobby Ready — Share invite
                 </div>
-                <div className="mono-timer" style={{ fontSize: 15 }}>
+                <div className="mono-timer" style={{ fontSize: 15, color: '#1E211F' }}>
                   Code: {createdLobby.inviteCode}
                 </div>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <button
                     onClick={() => handleCopy('code', createdLobby.inviteCode!)}
                     style={{
-                      border: '1px solid var(--border)',
-                      background: '#fff',
-                      borderRadius: 8,
-                      padding: '6px 10px',
+                      border: '1px solid rgba(44,48,46,0.12)',
+                      background: '#faf8f2',
+                      borderRadius: 999,
+                      padding: '6px 12px',
                       fontSize: 11.5,
                       fontWeight: 700,
                       display: 'inline-flex',
@@ -566,16 +925,15 @@ export function LobbyHubScreen({
                     }}
                   >
                     {copiedKey === 'code' ? <Check size={12} /> : <Copy size={12} />}
-                    {copiedKey === 'code' ? 'Copied' : 'Copy Code'}
+                    {copiedKey === 'code' ? 'Copied' : 'Code'}
                   </button>
                   <button
                     onClick={() => handleCopy('link', buildInviteLink(createdLobby.inviteCode!))}
                     style={{
-                      border: 'none',
-                      background: 'var(--terracotta)',
-                      color: '#fff',
-                      borderRadius: 8,
-                      padding: '6px 10px',
+                      border: '1px solid rgba(44,48,46,0.12)',
+                      background: '#faf8f2',
+                      borderRadius: 999,
+                      padding: '6px 12px',
                       fontSize: 11.5,
                       fontWeight: 700,
                       display: 'inline-flex',
@@ -591,15 +949,15 @@ export function LobbyHubScreen({
                     style={{
                       marginLeft: 'auto',
                       border: 'none',
-                      background: 'var(--sage)',
-                      color: '#fff',
-                      borderRadius: 8,
-                      padding: '6px 12px',
+                      background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+                      color: '#1E211F',
+                      borderRadius: 999,
+                      padding: '6px 14px',
                       fontSize: 11.5,
                       fontWeight: 700,
                     }}
                   >
-                    Enter Lobby →
+                    Enter →
                   </button>
                 </div>
               </div>
@@ -607,37 +965,38 @@ export function LobbyHubScreen({
           </div>
         )}
 
+        {/* Join via Invite Code */}
         {tab === 'join' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <label style={{ fontSize: 12, fontWeight: 700 }}>Invite Code or Link</label>
-            <input
-              value={inviteInput}
-              onChange={(e) => setInviteInput(e.target.value)}
-              placeholder="e.g., LBY-7K4M2 or paste link"
-              style={{
-                width: '100%',
-                padding: '10px 12px',
-                borderRadius: 10,
-                border: '1.5px solid var(--border)',
-                background: '#fff',
-                fontSize: 13.5,
-              }}
-            />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div>
+              <label
+                style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: '#73766E',
+                  display: 'block',
+                  marginBottom: 6,
+                  paddingLeft: 4,
+                }}
+              >
+                Invite Code or Link
+              </label>
+              <div style={PILL_INPUT_WRAP}>
+                <KeyRound size={16} color="#2C302E" style={{ opacity: 0.72, flexShrink: 0 }} />
+                <input
+                  value={inviteInput}
+                  onChange={(e) => setInviteInput(e.target.value)}
+                  placeholder="LBY-7K4M2 or paste invite link"
+                  style={PILL_INPUT_STYLE}
+                />
+              </div>
+            </div>
             {joinError && (
-              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--danger)' }}>{joinError}</div>
+              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--danger)', paddingLeft: 6 }}>
+                {joinError}
+              </div>
             )}
-            <button
-              onClick={handleJoin}
-              style={{
-                border: 'none',
-                borderRadius: 12,
-                padding: '11px 16px',
-                fontSize: 13.5,
-                fontWeight: 700,
-                background: 'var(--sage)',
-                color: '#fff',
-              }}
-            >
+            <button type="button" onClick={handleJoin} style={AMBER_BUTTON}>
               Join Private Lobby
             </button>
           </div>

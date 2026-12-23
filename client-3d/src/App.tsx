@@ -31,7 +31,9 @@ import {
   loadSavedAuthSession,
   loginGuestSession,
   loginWithGoogleIdToken,
+  loginWithPassword,
   publishAvatarMove,
+  registerWithPassword,
   saveAvatarApi,
   updateHallApi,
 } from './net/studyHubNet';
@@ -413,12 +415,12 @@ export default function App() {
     setAuthError(null);
   }, []);
 
-  const handleGoogleSignIn = useCallback(async () => {
+  const handleGoogleSignIn = useCallback(async (rememberMe = true) => {
     setAuthBusy(true);
     setAuthError(null);
     try {
       const idToken = await signInWithGoogleNative();
-      const session = await loginWithGoogleIdToken(idToken);
+      const session = await loginWithGoogleIdToken(idToken, rememberMe);
       stompClientRef.current?.deactivate();
       await connectWithSession(session, () => false);
     } catch (err) {
@@ -428,6 +430,40 @@ export default function App() {
       setAuthBusy(false);
     }
   }, [connectWithSession]);
+
+  const handlePasswordLogin = useCallback(
+    async (identifier: string, password: string, rememberMe: boolean) => {
+      setAuthBusy(true);
+      setAuthError(null);
+      try {
+        const session = await loginWithPassword(identifier, password, rememberMe);
+        stompClientRef.current?.deactivate();
+        await connectWithSession(session, () => false);
+      } catch (err) {
+        setAuthError(err instanceof Error ? err.message : 'Log in failed.');
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [connectWithSession],
+  );
+
+  const handlePasswordRegister = useCallback(
+    async (username: string, email: string, password: string, rememberMe: boolean) => {
+      setAuthBusy(true);
+      setAuthError(null);
+      try {
+        const session = await registerWithPassword(username, email, password, rememberMe);
+        stompClientRef.current?.deactivate();
+        await connectWithSession(session, () => false);
+      } catch (err) {
+        setAuthError(err instanceof Error ? err.message : 'Sign up failed.');
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [connectWithSession],
+  );
 
   // Connect saved Google session or local dev guest session + STOMP WebSocket broker
   useEffect(() => {
@@ -961,6 +997,8 @@ export default function App() {
         busy={authBusy}
         error={authError}
         onGoogleSignIn={handleGoogleSignIn}
+        onPasswordLogin={handlePasswordLogin}
+        onPasswordRegister={handlePasswordRegister}
         onClearError={() => setAuthError(null)}
       />
     );

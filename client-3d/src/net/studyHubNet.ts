@@ -76,9 +76,28 @@ export function getTabClientKey(): string {
 
 const AUTH_STORAGE_KEY = 'studyhub_auth_session';
 
+async function readErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const raw = await res.text();
+    if (!raw) return `${fallback} (${res.status})`;
+    try {
+      const parsed = JSON.parse(raw) as { message?: string; error?: string };
+      if (parsed.message) return parsed.message;
+      if (parsed.error) return parsed.error;
+    } catch {
+      // Plain text error body
+    }
+    return raw.slice(0, 140);
+  } catch {
+    return `${fallback} (${res.status})`;
+  }
+}
+
 export function loadSavedAuthSession(): AuthSession | null {
   try {
-    const raw = window.localStorage.getItem(AUTH_STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(AUTH_STORAGE_KEY) ??
+      window.sessionStorage.getItem(AUTH_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as AuthSession;
     return parsed?.accessToken && parsed?.user?.id ? parsed : null;
@@ -87,9 +106,12 @@ export function loadSavedAuthSession(): AuthSession | null {
   }
 }
 
-export function saveAuthSession(session: AuthSession): void {
+export function saveAuthSession(session: AuthSession, rememberMe = true): void {
   try {
-    window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
+    window.localStorage.removeItem(AUTH_STORAGE_KEY);
+    window.sessionStorage.removeItem(AUTH_STORAGE_KEY);
+    const store = rememberMe ? window.localStorage : window.sessionStorage;
+    store.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
   } catch {
     // Ignore storage quota errors
   }
@@ -98,23 +120,63 @@ export function saveAuthSession(session: AuthSession): void {
 export function clearAuthSession(): void {
   try {
     window.localStorage.removeItem(AUTH_STORAGE_KEY);
+    window.sessionStorage.removeItem(AUTH_STORAGE_KEY);
   } catch {
     // Ignore storage errors
   }
 }
 
-export async function loginWithGoogleIdToken(idToken: string): Promise<AuthSession> {
+export async function loginWithPassword(
+  identifier: string,
+  password: string,
+  rememberMe = true,
+): Promise<AuthSession> {
+  const res = await fetch(`${API_BASE}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ identifier, password }),
+  });
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, 'Sign in failed'));
+  }
+  const session: AuthSession = await res.json();
+  saveAuthSession(session, rememberMe);
+  return session;
+}
+
+export async function registerWithPassword(
+  username: string,
+  email: string,
+  password: string,
+  rememberMe = true,
+): Promise<AuthSession> {
+  const res = await fetch(`${API_BASE}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, email, password, displayName: username }),
+  });
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, 'Sign up failed'));
+  }
+  const session: AuthSession = await res.json();
+  saveAuthSession(session, rememberMe);
+  return session;
+}
+
+export async function loginWithGoogleIdToken(
+  idToken: string,
+  rememberMe = true,
+): Promise<AuthSession> {
   const res = await fetch(`${API_BASE}/api/auth/google/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ idToken }),
   });
   if (!res.ok) {
-    const detail = await res.text().catch(() => '');
-    throw new Error(`Google login rejected by server (${res.status})${detail ? `: ${detail}` : ''}`);
+    throw new Error(await readErrorMessage(res, 'Google login rejected by server'));
   }
   const session: AuthSession = await res.json();
-  saveAuthSession(session);
+  saveAuthSession(session, rememberMe);
   return session;
 }
 
