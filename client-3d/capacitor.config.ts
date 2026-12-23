@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.studyhub.app',
-  appName: 'StudyHub',
+  appName: 'bervic',
   webDir: 'dist',
   server: {
     androidScheme: 'https'

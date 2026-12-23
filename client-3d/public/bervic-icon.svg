@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none" role="img" aria-label="bervic">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FBF3E0" />
+      <stop offset="55%" stop-color="#F1F2E9" />
+      <stop offset="100%" stop-color="#DFEBE3" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="108" fill="url(#bg)" />
+  <text
+    x="256"
+    y="268"
+    text-anchor="middle"
+    font-family="'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif"
+    font-size="114"
+    font-weight="800"
+    letter-spacing="-3.5"
+    fill="#1A2026"
+  >bervic</text>
+  <path
+    d="M118 300 C178 292, 224 288, 256 305 C288 288, 334 292, 394 300 L397 306 C337 300, 294 297, 260 315 L252 315 C218 297, 175 300, 115 306 Z"
+    fill="#E7A834"
+  />
+</svg>

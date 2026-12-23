@@ -60,22 +60,13 @@ const AMBER_BUTTON: React.CSSProperties = {
   boxShadow: '0 8px 20px rgba(245, 170, 8, 0.24)',
 };
 
-function StudyHubLogo({ size = 48 }: { size?: number }) {
+function StudyHubLogo({ height = 44 }: { height?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true">
-      <rect
-        x="7"
-        y="8"
-        width="26"
-        height="32"
-        rx="7"
-        stroke="#A97C10"
-        strokeWidth="3.5"
-      />
-      <rect x="19" y="16" width="18" height="4.2" rx="2.1" fill="#D49B12" />
-      <rect x="15" y="23.4" width="25" height="4.2" rx="2.1" fill="#E8B01E" />
-      <rect x="21" y="30.8" width="14" height="4.2" rx="2.1" fill="#A97C10" />
-    </svg>
+    <img
+      src="/bervic-wordmark.png"
+      alt="bervic"
+      style={{ height, width: 'auto', objectFit: 'contain', display: 'block' }}
+    />
   );
 }
 
@@ -214,27 +205,22 @@ export function SignInScreen({
           gap: 14,
         }}
       >
-        {/* Logo & Wordmark */}
+        {/* Logo */}
         <div
           style={{
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
-            gap: 4,
             marginBottom: 4,
           }}
         >
-          <StudyHubLogo size={50} />
-          <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.02em' }}>
-            <span style={{ color: '#D49A14' }}>Study</span>
-            <span style={{ color: '#2C302E' }}>Hub</span>
-          </div>
+          <StudyHubLogo height={74} />
         </div>
 
         {/* Heading */}
         <div style={{ textAlign: 'center', marginBottom: 4 }}>
           <h1 style={{ fontSize: 21, fontWeight: 700, color: '#1E211F', letterSpacing: '-0.02em' }}>
-            {mode === 'login' ? 'Welcome Back to StudyHub' : 'Create Your StudyHub Account'}
+            {mode === 'login' ? 'Welcome Back to bervic' : 'Create Your bervic Account'}
           </h1>
           <p
             style={{
@@ -605,13 +591,7 @@ export function LobbyHubScreen({
       >
         {/* Top bar: Brand + Sign out */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <StudyHubLogo size={30} />
-            <span style={{ fontSize: 16, fontWeight: 800, letterSpacing: '-0.02em' }}>
-              <span style={{ color: '#D49A14' }}>Study</span>
-              <span style={{ color: '#2C302E' }}>Hub</span>
-            </span>
-          </div>
+          <StudyHubLogo height={34} />
           <button
             onClick={onSignOut}
             style={{

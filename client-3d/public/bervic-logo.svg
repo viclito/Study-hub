@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120" fill="none" role="img" aria-label="bervic">
+  <text
+    x="180"
+    y="74"
+    text-anchor="middle"
+    font-family="'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif"
+    font-size="78"
+    font-weight="800"
+    letter-spacing="-2.5"
+    fill="#1A2026"
+  >bervic</text>
+  <path
+    d="M84 96 C126 91, 158 88, 180 99 C202 88, 234 91, 276 96 L278 100 C236 96, 206 94, 183 106 L177 106 C154 94, 124 96, 82 100 Z"
+    fill="#E7A834"
+  />
+</svg>
