@@ -1135,21 +1135,10 @@ export default function App() {
 
           {showHudDetails && (
             <div style={{ borderTop: '1px solid var(--border)', paddingTop: 6 }}>
-              <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 5 }}>
-                {meta.label} ·{' '}
-                {seatedSpot
-                  ? `Seated: ${seatedSpot.seatId}`
-                  : meta.voiceAllowed
-                    ? 'Voice-eligible'
-                    : 'Quiet focus'}
-                {` · ${crowdPeers + 1}/50 in hall`}
-                {` · ${activeHall.assignedStudents}/${activeHall.maxCapacity} assigned`}
-                {liveFps !== null ? ` · ${liveFps} FPS` : ''}
-                {stompStatus === 'live'
-                  ? ` · STOMP live (${livePeers.length} remote)`
-                  : backendUp === true
-                    ? ' · API online'
-                    : ''}
+              <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 6 }}>
+                {meta.label} · {seatedSpot ? 'Seated' : meta.voiceAllowed ? 'Voice room' : 'Quiet'} ·{' '}
+                {livePeers.length + crowdPeers + 1}/{activeHall.maxCapacity}
+                {stompStatus === 'live' ? ' · Live' : stompStatus === 'connecting' ? ' · Connecting' : ''}
               </div>
               <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                 {(() => {
