@@ -1275,16 +1275,17 @@ export default function App() {
     });
   }, [dailyPlan, checkInSoundId]);
 
-  // Sync 9:00 PM reminder (1 hr before 10:00 PM) whenever daily goal or focus progress updates
+  // Sync dynamic 10 PM pacing reminder (skipping busy blocks) whenever plan or focus progress updates
   useEffect(() => {
     const plan = dailyPlan ?? loadDailyPlan();
     if (!plan || plan.goalHours <= 0 || plan.wakeMode === 'off') {
-      syncEveningGoalReminder({ goalHours: 0, focusSeconds: 0, enabled: false });
+      syncEveningGoalReminder({ goalHours: 0, focusSeconds: 0, busyBlocksJson: '[]', enabled: false });
       return;
     }
     syncEveningGoalReminder({
       goalHours: plan.goalHours,
       focusSeconds: timerSnapshotRef.current.focusSeconds,
+      busyBlocksJson: JSON.stringify(plan.busyBlocks ?? []),
       enabled: true,
     });
   }, [dailyPlan, Math.floor(focusSeconds / 60)]);
@@ -2567,6 +2568,7 @@ export default function App() {
           zoneSeconds={zoneSeconds}
           helperPoints={helperPoints}
           goalHours={dailyPlan?.goalHours ?? loadDailyPlan()?.goalHours ?? 0}
+          busyBlocks={dailyPlan?.busyBlocks ?? loadDailyPlan()?.busyBlocks ?? []}
           examResults={examResults}
           onAddExam={() => {
             setModal(null);
@@ -2638,6 +2640,7 @@ export default function App() {
               startTime: last?.startTime ?? '06:00',
               goalHours: last?.goalHours ?? 6,
               wakeMode: last?.wakeMode ?? 'alarm',
+              busyBlocks: last?.busyBlocks ?? [],
               skipped: true,
             });
             setModal(null);

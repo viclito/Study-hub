@@ -39,6 +39,7 @@ interface StudyTimerNotificationNative {
   syncEveningGoal(options: {
     goalHours: number;
     focusSeconds: number;
+    busyBlocksJson?: string;
     enabled: boolean;
   }): Promise<void>;
   previewSound(options: { alertMode: CheckInAlertMode; soundId: CheckInSoundId }): Promise<void>;
@@ -116,6 +117,7 @@ export function cancelMorningStudyAlarm(): void {
 export function syncEveningGoalReminder(options: {
   goalHours: number;
   focusSeconds: number;
+  busyBlocksJson?: string;
   enabled: boolean;
 }): void {
   if (!Capacitor.isNativePlatform()) return;

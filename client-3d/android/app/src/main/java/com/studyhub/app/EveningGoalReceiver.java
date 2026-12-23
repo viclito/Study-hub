@@ -18,14 +18,18 @@ import android.os.Build;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Comparator;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /**
- * Dynamic pacing reminder: calculates the latest time before 10:00 PM that the
- * student MUST resume studying to finish their remaining daily goal hours.
- * Example: 10h goal - 2h studied = 8h left -> reminds at 10:00 PM - 8h = 2:00 PM!
+ * Dynamic pacing reminder that skips all user busy/unavailable blocks.
+ * Example: 8h left, busy 17:00-19:00 -> 19:00-22:00 (3h) + 12:00-17:00 (5h) => alerts at 12:00 PM!
  */
 public class EveningGoalReceiver extends BroadcastReceiver {
 
@@ -34,15 +38,80 @@ public class EveningGoalReceiver extends BroadcastReceiver {
     private static final int ALARM_REQ_CODE = 7421;
     private static final String PREFS = "bervic_goal";
     private static final String CHANNEL_ID = "bervic_goal_reminder_v1";
-    private static final int DEADLINE_HOUR = 22; // 10:00 PM
+    private static final int DEADLINE_MIN = 22 * 60; // 10:00 PM
 
     private static String todayIso() {
         return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
     }
 
+    private static int parseMinutes(String hhmm) {
+        if (hhmm == null) return -1;
+        String[] parts = hhmm.split(":");
+        if (parts.length < 2) return -1;
+        try {
+            return Integer.parseInt(parts[0]) * 60 + Integer.parseInt(parts[1]);
+        } catch (NumberFormatException ex) {
+            return -1;
+        }
+    }
+
+    private static long computeLatestStartTodayMs(int remSec, String busyBlocksJson) {
+        List<int[]> raw = new ArrayList<>();
+        if (busyBlocksJson != null && !busyBlocksJson.isEmpty()) {
+            try {
+                JSONArray arr = new JSONArray(busyBlocksJson);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject obj = arr.optJSONObject(i);
+                    if (obj == null) continue;
+                    int s = Math.max(0, Math.min(DEADLINE_MIN, parseMinutes(obj.optString("start"))));
+                    int e = Math.max(0, Math.min(DEADLINE_MIN, parseMinutes(obj.optString("end"))));
+                    if (e > s) raw.add(new int[] { s, e });
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        raw.sort(Comparator.comparingInt(a -> a[0]));
+        List<int[]> merged = new ArrayList<>();
+        for (int[] cur : raw) {
+            if (merged.isEmpty() || cur[0] > merged.get(merged.size() - 1)[1]) {
+                merged.add(new int[] { cur[0], cur[1] });
+            } else {
+                merged.get(merged.size() - 1)[1] =
+                        Math.max(merged.get(merged.size() - 1)[1], cur[1]);
+            }
+        }
+
+        int neededMin = (int) Math.ceil(remSec / 60.0);
+        int cursor = DEADLINE_MIN;
+        for (int i = merged.size() - 1; i >= 0; i--) {
+            int s = merged.get(i)[0];
+            int e = merged.get(i)[1];
+            if (e < cursor) {
+                int avail = cursor - e;
+                if (avail >= neededMin) {
+                    cursor = cursor - neededMin;
+                    neededMin = 0;
+                    break;
+                }
+                neededMin -= avail;
+                cursor = s;
+            } else if (s < cursor) {
+                cursor = s;
+            }
+        }
+        int latestMin = neededMin > 0 ? Math.max(0, cursor - neededMin) : cursor;
+
+        Calendar cal = Calendar.getInstance();
+        cal.set(Calendar.HOUR_OF_DAY, latestMin / 60);
+        cal.set(Calendar.MINUTE, latestMin % 60);
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        return cal.getTimeInMillis();
+    }
+
     private static long todayAt10PmMs() {
         Calendar cal = Calendar.getInstance();
-        cal.set(Calendar.HOUR_OF_DAY, DEADLINE_HOUR);
+        cal.set(Calendar.HOUR_OF_DAY, 22);
         cal.set(Calendar.MINUTE, 0);
         cal.set(Calendar.SECOND, 0);
         cal.set(Calendar.MILLISECOND, 0);
@@ -88,7 +157,13 @@ public class EveningGoalReceiver extends BroadcastReceiver {
         }
     }
 
-    public static void syncGoal(Context context, double goalHours, int focusSeconds, boolean enabled) {
+    public static void syncGoal(
+            Context context,
+            double goalHours,
+            int focusSeconds,
+            String busyBlocksJson,
+            boolean enabled
+    ) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (!enabled || goalHours <= 0) {
@@ -99,34 +174,25 @@ public class EveningGoalReceiver extends BroadcastReceiver {
 
         int goalSec = (int) Math.round(goalHours * 3600.0);
         int safeFocus = Math.max(0, focusSeconds);
+        String safeBusy = busyBlocksJson == null ? "[]" : busyBlocksJson;
         prefs.edit()
                 .putBoolean("enabled", true)
                 .putFloat("goalHours", (float) goalHours)
                 .putInt("focusSeconds", safeFocus)
+                .putString("busyBlocksJson", safeBusy)
                 .putString("date", todayIso())
                 .apply();
 
         int remSec = Math.max(0, goalSec - safeFocus);
-        if (remSec <= 0) {
-            // Goal already met today — cancel today's reminder
+        if (remSec <= 0 || System.currentTimeMillis() >= todayAt10PmMs()) {
             if (am != null) am.cancel(buildPending(context));
             return;
         }
 
-        long now = System.currentTimeMillis();
-        long deadlineMs = todayAt10PmMs();
-        if (now >= deadlineMs) {
-            // Past 10 PM — no more pacing alerts tonight
-            if (am != null) am.cancel(buildPending(context));
-            return;
-        }
-
-        // Exact smart start time = 10:00 PM minus remaining study hours!
-        long latestStartMs = deadlineMs - (remSec * 1000L);
-        if (latestStartMs > now + 5000L) {
+        long latestStartMs = computeLatestStartTodayMs(remSec, safeBusy);
+        if (latestStartMs > System.currentTimeMillis() + 5000L) {
             scheduleAt(context, latestStartMs);
         } else {
-            // Already behind pace — schedule check shortly only if user leaves app inactive
             if (am != null) am.cancel(buildPending(context));
         }
     }
@@ -150,11 +216,7 @@ public class EveningGoalReceiver extends BroadcastReceiver {
         String savedDate = prefs.getString("date", "");
         int focusSec = todayIso().equals(savedDate) ? prefs.getInt("focusSeconds", 0) : 0;
         int remSec = Math.max(0, goalSec - focusSec);
-        if (remSec <= 0) return;
-
-        long now = System.currentTimeMillis();
-        long deadlineMs = todayAt10PmMs();
-        if (now >= deadlineMs) return;
+        if (remSec <= 0 || System.currentTimeMillis() >= todayAt10PmMs()) return;
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
@@ -182,7 +244,7 @@ public class EveningGoalReceiver extends BroadcastReceiver {
                 .setContentTitle("Start now to finish by 10:00 PM!")
                 .setContentText(
                         formatHm(remSec) + " left (" + formatHm(focusSec) + "/" + goalText
-                                + " done). Stay consistent!")
+                                + " done, busy blocks skipped).")
                 .setAutoCancel(true)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)

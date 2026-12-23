@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Award, Flame, Plus, Trash2, TrendingDown, X } from 'lucide-react';
 import { formatHms, ZONE_META, ZoneType } from '../world/types';
+import { BusyBlock, computeSmartPacing, formatTime12h } from './DailyPlanModal';
 import { ExamResultRecord } from './ExamResultModal';
 
 export interface DailyStudyRecord {
@@ -74,6 +75,7 @@ interface AnalyticsModalProps {
   zoneSeconds: Record<ZoneType, number>;
   helperPoints: number;
   goalHours?: number;
+  busyBlocks?: BusyBlock[];
   examResults: ExamResultRecord[];
   onAddExam: () => void;
   onDeleteExam: (id: string) => void;
@@ -86,6 +88,7 @@ export function AnalyticsModal({
   zoneSeconds,
   helperPoints,
   goalHours = 0,
+  busyBlocks = [],
   examResults,
   onAddExam,
   onDeleteExam,
@@ -430,7 +433,6 @@ export function AnalyticsModal({
         {goalHours > 0 && (() => {
           const goalSec = goalHours * 3600;
           const pct = Math.min(100, Math.round((focusSeconds / goalSec) * 100));
-          const remSec = Math.max(0, Math.round(goalSec - focusSeconds));
           return (
             <div
               style={{
@@ -463,22 +465,17 @@ export function AnalyticsModal({
                 />
               </div>
               <div style={{ fontSize: 11, fontWeight: 600, color: pct >= 100 ? '#4E7C57' : '#6B6E6B' }}>
-                {pct >= 100
-                  ? 'Goal completed today!'
-                  : (() => {
-                      const deadline = new Date();
-                      deadline.setHours(22, 0, 0, 0);
-                      const latestStart = deadline.getTime() - remSec * 1000;
-                      if (Date.now() >= deadline.getTime()) {
-                        return `${formatShortDuration(remSec)} remaining`;
-                      }
-                      if (latestStart <= Date.now()) {
-                        return `${formatShortDuration(remSec)} left · behind 10 PM pace`;
-                      }
-                      const d = new Date(latestStart);
-                      const timeStr = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-                      return `${formatShortDuration(remSec)} left · resume by ${timeStr} for 10 PM`;
-                    })()}
+                {(() => {
+                  const pacing = computeSmartPacing(goalHours, focusSeconds, busyBlocks);
+                  if (pacing.completed) return 'Goal completed today!';
+                  if (pacing.pastDeadline) return `${formatShortDuration(pacing.remainingSeconds)} remaining`;
+                  const freeH = Math.floor(pacing.freeMinutesUntil10Pm / 60);
+                  const freeM = pacing.freeMinutesUntil10Pm % 60;
+                  if (pacing.behindPace) {
+                    return `${formatShortDuration(pacing.remainingSeconds)} left · behind 10 PM pace (${freeH}h ${freeM}m free)`;
+                  }
+                  return `${formatShortDuration(pacing.remainingSeconds)} left · resume by ${formatTime12h(pacing.latestStartHhmm)} for 10 PM`;
+                })()}
               </div>
             </div>
           );

@@ -1,14 +1,22 @@
 import { useState } from 'react';
-import { BellOff, BellRing, CalendarClock, Clock, MessageSquare, Target, X } from 'lucide-react';
+import { BellOff, BellRing, CalendarClock, Clock, MessageSquare, Plus, Target, Trash2, X } from 'lucide-react';
 import { formatHms } from '../world/types';
 
 export type MorningWakeMode = 'alarm' | 'notification' | 'off';
+
+export interface BusyBlock {
+  id: string;
+  start: string; // HH:MM (24h)
+  end: string; // HH:MM (24h)
+  label?: string;
+}
 
 export interface DailyStudyPlan {
   date: string; // YYYY-MM-DD
   startTime: string; // HH:MM (24h)
   goalHours: number;
   wakeMode?: MorningWakeMode;
+  busyBlocks?: BusyBlock[];
   skipped?: boolean;
 }
 
@@ -44,6 +52,7 @@ export function saveDailyPlan(plan: Omit<DailyStudyPlan, 'date'>): DailyStudyPla
     startTime: plan.startTime,
     goalHours: Math.max(0.5, Math.min(18, plan.goalHours)),
     wakeMode: plan.wakeMode ?? 'alarm',
+    busyBlocks: plan.busyBlocks ?? [],
     skipped: plan.skipped,
   };
   try {
@@ -62,6 +71,118 @@ export function formatTime12h(hhmm: string): string {
   const suffix = h >= 12 ? 'PM' : 'AM';
   const h12 = h % 12 === 0 ? 12 : h % 12;
   return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
+}
+
+function toMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return -1;
+  return h * 60 + m;
+}
+
+function minutesToHhmm(totalMin: number): string {
+  const clamped = Math.max(0, Math.min(24 * 60 - 1, Math.round(totalMin)));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function mergeBusyIntervals(blocks: BusyBlock[], maxMin: number): [number, number][] {
+  const raw: [number, number][] = [];
+  for (const b of blocks) {
+    const s = Math.max(0, Math.min(maxMin, toMinutes(b.start)));
+    const e = Math.max(0, Math.min(maxMin, toMinutes(b.end)));
+    if (e > s) raw.push([s, e]);
+  }
+  raw.sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const cur of raw) {
+    if (merged.length === 0 || cur[0] > merged[merged.length - 1][1]) {
+      merged.push([cur[0], cur[1]]);
+    } else {
+      merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], cur[1]);
+    }
+  }
+  return merged;
+}
+
+export interface SmartPacingResult {
+  completed: boolean;
+  pastDeadline: boolean;
+  behindPace: boolean;
+  latestStartHhmm: string;
+  remainingSeconds: number;
+  freeMinutesUntil10Pm: number;
+}
+
+/**
+ * Exact backward calculation from 10:00 PM skipping all user busy/unavailable blocks.
+ * Example: 8h left, busy 17:00-19:00 -> 19:00-22:00 (3h) + 12:00-17:00 (5h) => resume by 12:00 PM!
+ */
+export function computeSmartPacing(
+  goalHours: number,
+  focusSeconds: number,
+  busyBlocks: BusyBlock[] = [],
+  nowDate: Date = new Date(),
+): SmartPacingResult {
+  const deadlineMin = 22 * 60; // 10:00 PM
+  const goalSec = Math.max(0, Math.round(goalHours * 3600));
+  const remSec = Math.max(0, goalSec - Math.max(0, Math.round(focusSeconds)));
+  if (remSec <= 0) {
+    return {
+      completed: true,
+      pastDeadline: false,
+      behindPace: false,
+      latestStartHhmm: '22:00',
+      remainingSeconds: 0,
+      freeMinutesUntil10Pm: 0,
+    };
+  }
+
+  const nowMin = nowDate.getHours() * 60 + nowDate.getMinutes();
+  const merged = mergeBusyIntervals(busyBlocks, deadlineMin);
+
+  // Free minutes available between now and 10:00 PM after subtracting busy blocks
+  let freeMin = 0;
+  if (nowMin < deadlineMin) {
+    let cursor = nowMin;
+    for (const [s, e] of merged) {
+      if (e <= cursor) continue;
+      if (s > cursor) freeMin += s - cursor;
+      cursor = Math.max(cursor, e);
+    }
+    if (cursor < deadlineMin) freeMin += deadlineMin - cursor;
+  }
+
+  // Walk backwards from 10:00 PM skipping busy blocks to find latest possible start minute
+  let neededMin = Math.ceil(remSec / 60);
+  let cursorBack = deadlineMin;
+  for (let i = merged.length - 1; i >= 0; i--) {
+    const [s, e] = merged[i];
+    if (e < cursorBack) {
+      const avail = cursorBack - e;
+      if (avail >= neededMin) {
+        cursorBack = cursorBack - neededMin;
+        neededMin = 0;
+        break;
+      }
+      neededMin -= avail;
+      cursorBack = s;
+    } else if (s < cursorBack) {
+      cursorBack = s;
+    }
+  }
+  const latestStartMin = neededMin > 0 ? Math.max(0, cursorBack - neededMin) : cursorBack;
+  const pastDeadline = nowMin >= deadlineMin;
+  const behindPace = !pastDeadline && (latestStartMin <= nowMin || neededMin > freeMin);
+
+  return {
+    completed: false,
+    pastDeadline,
+    behindPace,
+    latestStartHhmm: minutesToHhmm(latestStartMin),
+    remainingSeconds: remSec,
+    freeMinutesUntil10Pm: freeMin,
+  };
 }
 
 const QUICK_START_TIMES: { label: string; value: string }[] = [
@@ -91,11 +212,41 @@ export function DailyPlanModal({
   const [startTime, setStartTime] = useState(lastSaved?.startTime || '06:00');
   const [goalHours, setGoalHours] = useState(String(lastSaved?.goalHours || 6));
   const [wakeMode, setWakeMode] = useState<MorningWakeMode>(lastSaved?.wakeMode ?? 'alarm');
+  const [busyBlocks, setBusyBlocks] = useState<BusyBlock[]>(lastSaved?.busyBlocks ?? []);
+  const [busyStart, setBusyStart] = useState('13:00');
+  const [busyEnd, setBusyEnd] = useState('14:00');
+  const [busyLabel, setBusyLabel] = useState('');
+  const [busyErr, setBusyErr] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const parsedHours = Number(goalHours);
   const goalSec = !Number.isNaN(parsedHours) && parsedHours > 0 ? parsedHours * 3600 : 0;
   const pct = goalSec > 0 ? Math.min(100, Math.round((focusSeconds / goalSec) * 100)) : 0;
+  const pacing = computeSmartPacing(
+    !Number.isNaN(parsedHours) && parsedHours > 0 ? parsedHours : 0,
+    focusSeconds,
+    busyBlocks,
+  );
+
+  const handleAddBusy = () => {
+    setBusyErr(null);
+    const s = toMinutes(busyStart);
+    const e = toMinutes(busyEnd);
+    if (s < 0 || e < 0 || e <= s) {
+      setBusyErr('End time must be after start time');
+      return;
+    }
+    const block: BusyBlock = {
+      id: `b-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      start: busyStart,
+      end: busyEnd,
+      label: busyLabel.trim() || undefined,
+    };
+    setBusyBlocks((prev) =>
+      [...prev, block].sort((a, b) => toMinutes(a.start) - toMinutes(b.start)),
+    );
+    setBusyLabel('');
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,9 +263,17 @@ export function DailyPlanModal({
         startTime,
         goalHours: Math.round(parsedHours * 2) / 2,
         wakeMode,
+        busyBlocks,
         skipped: false,
       }),
     );
+  };
+
+  const formatHmShort = (sec: number) => {
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
+    return `${Math.max(1, m)}m`;
   };
 
   return (
@@ -134,7 +293,7 @@ export function DailyPlanModal({
       <form
         onSubmit={handleSubmit}
         style={{
-          width: 'min(420px, 100%)',
+          width: 'min(440px, 100%)',
           maxHeight: '88dvh',
           overflowY: 'auto',
           background:
@@ -188,8 +347,8 @@ export function DailyPlanModal({
           </button>
         </div>
 
-        {/* Live progress preview if user already has a saved plan for today */}
-        {existingPlan && !existingPlan.skipped && goalSec > 0 && (
+        {/* Live smart pacing summary */}
+        {goalSec > 0 && (
           <div
             style={{
               background: '#fff',
@@ -201,12 +360,16 @@ export function DailyPlanModal({
               boxShadow: '0 4px 12px rgba(30,33,31,0.04)',
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
               <span style={{ fontSize: 12, fontWeight: 700, color: '#4E7C57' }}>
-                Today's progress · {pct}%
+                {pacing.completed
+                  ? 'Goal completed!'
+                  : pacing.behindPace
+                    ? `Behind 10 PM pace`
+                    : `Resume by ${formatTime12h(pacing.latestStartHhmm)}`}
               </span>
               <span className="mono-timer" style={{ fontSize: 11.5, color: '#1E211F' }}>
-                {formatHms(focusSeconds)} / {parsedHours}h
+                {formatHms(focusSeconds)} / {parsedHours}h ({pct}%)
               </span>
             </div>
             <div
@@ -220,13 +383,23 @@ export function DailyPlanModal({
             >
               <div
                 style={{
-                  width: `${pct}%`,
+                  width: `${Math.max(focusSeconds > 0 ? 3 : 0, pct)}%`,
                   height: '100%',
                   borderRadius: 999,
-                  background: pct >= 100 ? '#5D8A66' : 'linear-gradient(90deg, #FFC424 0%, #F5AA08 100%)',
+                  background: pacing.completed
+                    ? '#5D8A66'
+                    : pacing.behindPace
+                      ? '#C44E48'
+                      : 'linear-gradient(90deg, #FFC424 0%, #F5AA08 100%)',
                 }}
               />
             </div>
+            {!pacing.completed && !pacing.pastDeadline && (
+              <div style={{ fontSize: 11, fontWeight: 600, color: pacing.behindPace ? '#C44E48' : '#6B6E6B' }}>
+                {formatHmShort(pacing.remainingSeconds)} left · {Math.floor(pacing.freeMinutesUntil10Pm / 60)}h{' '}
+                {pacing.freeMinutesUntil10Pm % 60}m free before 10:00 PM
+              </div>
+            )}
           </div>
         )}
 
@@ -395,6 +568,159 @@ export function DailyPlanModal({
           {error && (
             <div style={{ fontSize: 12, fontWeight: 700, color: '#C44E48', paddingLeft: 4 }}>
               {error}
+            </div>
+          )}
+        </div>
+
+        {/* Busy / Unavailable time blocks */}
+        <div
+          style={{
+            background: '#fff',
+            borderRadius: 18,
+            padding: 14,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 9,
+            boxShadow: '0 4px 14px rgba(30,33,31,0.04)',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: 12.5, fontWeight: 700, color: '#575B54' }}>
+              Busy times (can't study)
+            </span>
+            <span style={{ fontSize: 10.5, fontWeight: 700, color: '#7A7D77' }}>
+              {busyBlocks.length} added
+            </span>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
+            <input
+              type="time"
+              value={busyStart}
+              onChange={(e) => {
+                setBusyStart(e.target.value);
+                setBusyErr(null);
+              }}
+              aria-label="Busy start time"
+              style={{
+                border: '1px solid rgba(44,48,46,0.1)',
+                borderRadius: 999,
+                padding: '7px 10px',
+                fontSize: 12.5,
+                fontWeight: 700,
+                background: '#F8F7F2',
+                color: '#1E211F',
+                outline: 'none',
+              }}
+            />
+            <input
+              type="time"
+              value={busyEnd}
+              onChange={(e) => {
+                setBusyEnd(e.target.value);
+                setBusyErr(null);
+              }}
+              aria-label="Busy end time"
+              style={{
+                border: '1px solid rgba(44,48,46,0.1)',
+                borderRadius: 999,
+                padding: '7px 10px',
+                fontSize: 12.5,
+                fontWeight: 700,
+                background: '#F8F7F2',
+                color: '#1E211F',
+                outline: 'none',
+              }}
+            />
+          </div>
+
+          <div style={{ display: 'flex', gap: 7 }}>
+            <input
+              type="text"
+              value={busyLabel}
+              onChange={(e) => setBusyLabel(e.target.value)}
+              placeholder="Label (e.g. Class, Dinner)"
+              style={{
+                flex: 1,
+                minWidth: 0,
+                border: '1px solid rgba(44,48,46,0.1)',
+                borderRadius: 999,
+                padding: '7px 12px',
+                fontSize: 12,
+                fontWeight: 600,
+                background: '#F8F7F2',
+                color: '#1E211F',
+                outline: 'none',
+              }}
+            />
+            <button
+              type="button"
+              onClick={handleAddBusy}
+              style={{
+                border: 'none',
+                borderRadius: 999,
+                padding: '7px 13px',
+                fontSize: 12,
+                fontWeight: 800,
+                background: 'rgba(245,170,8,0.2)',
+                color: '#9C6D00',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                cursor: 'pointer',
+                flexShrink: 0,
+              }}
+            >
+              <Plus size={14} /> Add
+            </button>
+          </div>
+
+          {busyErr && (
+            <div style={{ fontSize: 11, fontWeight: 700, color: '#C44E48', paddingLeft: 4 }}>
+              {busyErr}
+            </div>
+          )}
+
+          {busyBlocks.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              {busyBlocks.map((b) => (
+                <div
+                  key={b.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    background: '#F7F6F1',
+                    borderRadius: 12,
+                    padding: '6px 10px',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    color: '#1E211F',
+                  }}
+                >
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {formatTime12h(b.start)} – {formatTime12h(b.end)}
+                    {b.label ? ` · ${b.label}` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Remove busy time"
+                    onClick={() => setBusyBlocks((prev) => prev.filter((item) => item.id !== b.id))}
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      color: '#8D928C',
+                      display: 'flex',
+                      alignItems: 'center',
+                      cursor: 'pointer',
+                      padding: 2,
+                    }}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              ))}
             </div>
           )}
         </div>

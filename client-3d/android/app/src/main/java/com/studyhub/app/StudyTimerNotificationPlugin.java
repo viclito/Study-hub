@@ -326,8 +326,9 @@ public class StudyTimerNotificationPlugin extends Plugin {
         if (context != null) {
             double goalHours = call.getDouble("goalHours", 0.0);
             int focusSeconds = call.getInt("focusSeconds", 0);
+            String busyBlocksJson = call.getString("busyBlocksJson", "[]");
             boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", true));
-            EveningGoalReceiver.syncGoal(context, goalHours, focusSeconds, enabled);
+            EveningGoalReceiver.syncGoal(context, goalHours, focusSeconds, busyBlocksJson, enabled);
         }
         call.resolve();
     }
