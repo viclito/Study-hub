@@ -3,6 +3,7 @@ import {
   BarChart3,
   ChevronDown,
   ChevronUp,
+  Clock,
   Compass,
   Gamepad2,
   GraduationCap,
@@ -13,6 +14,15 @@ import {
 } from 'lucide-react';
 import { AnalyticsModal, saveTodayToHistory } from './components/AnalyticsModal';
 import { AvatarCustomizerModal } from './components/AvatarCustomizerModal';
+import {
+  AwayPausedModal,
+  CHECK_IN_RESPONSE_SECONDS,
+  CheckInPromptModal,
+  CheckInSettingsModal,
+  DEFAULT_CHECK_IN_MINUTES,
+  isCheckInEligibleZone,
+  playCheckInChime,
+} from './components/CheckInModal';
 import { DoubtWhiteboardModal } from './components/DoubtWhiteboardModal';
 import { LecturerControlModal } from './components/LecturerControlModal';
 import { LobbyBrowserModal } from './components/LobbyBrowserModal';
@@ -95,6 +105,8 @@ const INITIAL_HALLS: HallSettings[] = [
 
 const INITIAL_ROOM_GROUPS: RoomGroupSession[] = [];
 const ENTERED_LOBBY_STORAGE_KEY = 'studyhub_entered_lobby_v1';
+const CHECK_IN_INTERVAL_STORAGE_KEY = 'studyhub_checkin_interval_v1';
+const ALLOWED_CHECK_IN_MINUTES = new Set([0, 5, 10, 15, 30, 60]);
 
 export default function App() {
   const joystickRef = useRef({ x: 0, y: 0 });
@@ -268,9 +280,48 @@ export default function App() {
     return DEFAULT_AVATAR;
   });
   const [modal, setModal] = useState<
-    'doubt' | 'meeting-board' | 'meeting-access' | 'costudy-access' | 'stats' | 'avatar' | 'lecturer' | 'lobbies' | null
+    'doubt' | 'meeting-board' | 'meeting-access' | 'costudy-access' | 'stats' | 'avatar' | 'lecturer' | 'lobbies' | 'checkin' | null
   >(null);
   const [navMenu, setNavMenu] = useState<'rooms' | 'tools' | 'joystick' | null>(null);
+  const [checkInMinutes, setCheckInMinutes] = useState<number>(() => {
+    try {
+      const raw = window.localStorage.getItem(CHECK_IN_INTERVAL_STORAGE_KEY);
+      if (raw !== null) {
+        const parsed = Number(raw);
+        if (ALLOWED_CHECK_IN_MINUTES.has(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return DEFAULT_CHECK_IN_MINUTES;
+  });
+  const [checkInPromptOpen, setCheckInPromptOpen] = useState(false);
+  const [checkInSecondsLeft, setCheckInSecondsLeft] = useState(DEFAULT_CHECK_IN_MINUTES * 60);
+  const [checkInRespondSeconds, setCheckInRespondSeconds] = useState(CHECK_IN_RESPONSE_SECONDS);
+  const [awayPausedZone, setAwayPausedZone] = useState<ZoneType | null>(null);
+  const checkInDueAtRef = useRef<number>(Date.now() + DEFAULT_CHECK_IN_MINUTES * 60 * 1000);
+  const checkInResponseDueAtRef = useRef<number>(Date.now() + CHECK_IN_RESPONSE_SECONDS * 1000);
+  const checkInMinutesRef = useRef(checkInMinutes);
+  const activeMeetingIdRef = useRef<string | null>(null);
+  const checkInPromptOpenRef = useRef(false);
+  const awayPausedZoneRef = useRef<ZoneType | null>(null);
+
+  useEffect(() => {
+    checkInMinutesRef.current = checkInMinutes;
+    try {
+      window.localStorage.setItem(CHECK_IN_INTERVAL_STORAGE_KEY, String(checkInMinutes));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [checkInMinutes]);
+
+  useEffect(() => {
+    checkInPromptOpenRef.current = checkInPromptOpen;
+  }, [checkInPromptOpen]);
+
+  useEffect(() => {
+    awayPausedZoneRef.current = awayPausedZone;
+  }, [awayPausedZone]);
 
   useEffect(() => {
     try {
@@ -311,6 +362,10 @@ export default function App() {
   const [tickets, setTickets] = useState<DoubtTicket[]>([]);
   const [roomGroups, setRoomGroups] = useState<RoomGroupSession[]>(INITIAL_ROOM_GROUPS);
   const [activeMeetingId, setActiveMeetingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    activeMeetingIdRef.current = activeMeetingId;
+  }, [activeMeetingId]);
 
   useEffect(() => {
     avatarConfigRef.current = avatarConfig;
@@ -611,16 +666,41 @@ export default function App() {
         }
       } else if (document.visibilityState === 'visible' && hiddenAt) {
         const elapsed = Math.max(0, Math.floor((Date.now() - hiddenAt) / 1000));
+        const wasHiddenAt = hiddenAt;
         hiddenAt = null;
         const s = timerSnapshotRef.current;
         if (elapsed > 1 && s.isSessionActive) {
-          const capped = Math.min(elapsed, 6 * 3600);
-          if (ZONE_META[s.zone].isFocus) {
-            setFocusSeconds((v) => v + capped);
-          } else if (ZONE_META[s.zone].isBreak) {
-            setBreakSeconds((v) => v + capped);
+          const checkInEligible =
+            isCheckInEligibleZone(s.zone, activeMeetingIdRef.current) &&
+            checkInMinutesRef.current > 0 &&
+            !awayPausedZoneRef.current;
+          let capped = Math.min(elapsed, 6 * 3600);
+          let shouldPromptCheckIn = false;
+          if (checkInEligible) {
+            const remainingBeforeDue = Math.max(
+              0,
+              Math.floor((checkInDueAtRef.current - wasHiddenAt) / 1000),
+            );
+            if (elapsed >= remainingBeforeDue) {
+              capped = remainingBeforeDue;
+              shouldPromptCheckIn = true;
+            }
           }
-          setZoneSeconds((prev) => ({ ...prev, [s.zone]: (prev[s.zone] ?? 0) + capped }));
+          if (capped > 0) {
+            if (ZONE_META[s.zone].isFocus) {
+              setFocusSeconds((v) => v + capped);
+            } else if (ZONE_META[s.zone].isBreak) {
+              setBreakSeconds((v) => v + capped);
+            }
+            setZoneSeconds((prev) => ({ ...prev, [s.zone]: (prev[s.zone] ?? 0) + capped }));
+          }
+          if (shouldPromptCheckIn && !checkInPromptOpenRef.current) {
+            checkInResponseDueAtRef.current = Date.now() + CHECK_IN_RESPONSE_SECONDS * 1000;
+            setCheckInRespondSeconds(CHECK_IN_RESPONSE_SECONDS);
+            setCheckInSecondsLeft(0);
+            setCheckInPromptOpen(true);
+            playCheckInChime();
+          }
         }
       }
     };
@@ -640,6 +720,89 @@ export default function App() {
     }, 1000);
     return () => window.clearInterval(id);
   }, [isSessionActive, zone]);
+
+  // Configurable AFK / Presence Check-In (NEVER interrupts Exam Hall or Meetings)
+  const isCheckInTracking =
+    enteredLobby &&
+    authSession !== null &&
+    isSessionActive &&
+    isCheckInEligibleZone(zone, activeMeetingId) &&
+    checkInMinutes > 0 &&
+    !awayPausedZone;
+
+  useEffect(() => {
+    if (!isCheckInTracking) {
+      setCheckInPromptOpen(false);
+      setCheckInSecondsLeft(checkInMinutes * 60);
+      return;
+    }
+    checkInDueAtRef.current = Date.now() + checkInMinutes * 60 * 1000;
+    setCheckInSecondsLeft(checkInMinutes * 60);
+    setCheckInPromptOpen(false);
+  }, [isCheckInTracking, checkInMinutes, zone]);
+
+  useEffect(() => {
+    if (!isCheckInTracking || checkInPromptOpen) return;
+    const id = window.setInterval(() => {
+      const left = Math.max(0, Math.ceil((checkInDueAtRef.current - Date.now()) / 1000));
+      setCheckInSecondsLeft(left);
+      if (left <= 0) {
+        checkInResponseDueAtRef.current = Date.now() + CHECK_IN_RESPONSE_SECONDS * 1000;
+        setCheckInRespondSeconds(CHECK_IN_RESPONSE_SECONDS);
+        setCheckInPromptOpen(true);
+        playCheckInChime();
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isCheckInTracking, checkInPromptOpen]);
+
+  const handleConfirmCheckIn = useCallback(() => {
+    setCheckInPromptOpen(false);
+    checkInDueAtRef.current = Date.now() + checkInMinutesRef.current * 60 * 1000;
+    setCheckInSecondsLeft(checkInMinutesRef.current * 60);
+  }, []);
+
+  const handleStepAway = useCallback(
+    (autoTriggered: boolean) => {
+      const prevZone = zone;
+      setCheckInPromptOpen(false);
+      setIsSessionActive(false);
+      setSeatedSpot(null);
+      setIdleInRoomSeconds(0);
+      const [x, zp] = ZONE_META.LOBBY.spawn;
+      setWalkGoal({ x, z: zp, token: Date.now() });
+      if (autoTriggered) {
+        setAwayPausedZone(prevZone);
+      } else {
+        setSeatNotice('Session paused — stepped away');
+        window.setTimeout(() => {
+          setSeatNotice((prev) => (prev === 'Session paused — stepped away' ? null : prev));
+        }, 3200);
+      }
+    },
+    [zone],
+  );
+
+  useEffect(() => {
+    if (!checkInPromptOpen || !isCheckInTracking) return;
+    const id = window.setInterval(() => {
+      const left = Math.max(0, Math.ceil((checkInResponseDueAtRef.current - Date.now()) / 1000));
+      setCheckInRespondSeconds(left);
+      if (left <= 0) {
+        handleStepAway(true);
+      }
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [checkInPromptOpen, isCheckInTracking, handleStepAway]);
+
+  const handleSelectCheckInMinutes = useCallback((minutes: number) => {
+    setCheckInMinutes(minutes);
+    checkInDueAtRef.current = Date.now() + minutes * 60 * 1000;
+    setCheckInSecondsLeft(minutes * 60);
+    if (minutes <= 0) {
+      setCheckInPromptOpen(false);
+    }
+  }, []);
 
   // Unified single source of truth for exclusive seat occupancy across crowd bots,
   // live STOMP peers, and Co-Study group members.
@@ -1209,13 +1372,19 @@ export default function App() {
           )}
         </div>
 
-        <div
+        <button
+          onClick={() => {
+            setNavMenu(null);
+            setModal('checkin');
+          }}
+          title="Presence check-in timer"
           className="hud-pill"
           style={{
             padding: '5px 10px',
             display: 'flex',
             alignItems: 'center',
             pointerEvents: 'auto',
+            cursor: 'pointer',
           }}
         >
           <span
@@ -1229,7 +1398,7 @@ export default function App() {
           >
             {formatHms(zone === 'LOUNGE' ? breakSeconds : focusSeconds)}
           </span>
-        </div>
+        </button>
       </div>
 
       {/* Live Staff / Lecturer Announcement Banner */}
@@ -1304,7 +1473,7 @@ export default function App() {
       )}
 
       {/* Seat notice toast & subtle 10s auto-seat countdown */}
-      {!authError && (seatNotice || (!seatedSpot && idleInRoomSeconds >= 2 && zone !== 'LOBBY' && zone !== 'LECTURER_ROOM' && (zone !== 'MEETING_ROOM' || activeMeetingId !== null))) && (
+      {!authError && !checkInPromptOpen && (seatNotice || (!seatedSpot && idleInRoomSeconds >= 2 && zone !== 'LOBBY' && zone !== 'LECTURER_ROOM' && (zone !== 'MEETING_ROOM' || activeMeetingId !== null))) && (
         <div
           style={{
             position: 'fixed',
@@ -1559,6 +1728,26 @@ export default function App() {
               }}
             >
               <BarChart3 size={15} /> Stats
+            </button>
+            <button
+              onClick={() => {
+                setModal('checkin');
+                setNavMenu(null);
+              }}
+              style={{
+                border: '1px solid rgba(245,170,8,0.45)',
+                borderRadius: 10,
+                padding: '9px 14px',
+                fontSize: 12.5,
+                fontWeight: 700,
+                color: '#9C6D00',
+                background: 'rgba(245,170,8,0.14)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <Clock size={15} /> Check-in
             </button>
           </div>
         )}
@@ -1908,6 +2097,42 @@ export default function App() {
           zoneSeconds={zoneSeconds}
           helperPoints={helperPoints}
           onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === 'checkin' && (
+        <CheckInSettingsModal
+          intervalMinutes={checkInMinutes}
+          isTracking={isCheckInTracking}
+          secondsUntilNext={checkInSecondsLeft}
+          onSelectInterval={handleSelectCheckInMinutes}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {checkInPromptOpen && isCheckInTracking && (
+        <CheckInPromptModal
+          zone={zone}
+          intervalMinutes={checkInMinutes}
+          secondsLeft={checkInRespondSeconds}
+          onConfirmHere={handleConfirmCheckIn}
+          onStepAway={() => handleStepAway(false)}
+          onChangeInterval={() => {
+            setCheckInPromptOpen(false);
+            setModal('checkin');
+          }}
+        />
+      )}
+
+      {awayPausedZone && (
+        <AwayPausedModal
+          zone={awayPausedZone}
+          onResume={() => {
+            const z = awayPausedZone;
+            setAwayPausedZone(null);
+            walkToZone(z);
+          }}
+          onStayLobby={() => setAwayPausedZone(null)}
         />
       )}
 
