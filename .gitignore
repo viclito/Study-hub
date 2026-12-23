@@ -21,6 +21,7 @@ client/**/*.freezed.dart
 # 3D Web Client
 client-3d/node_modules/
 client-3d/dist/
+client-3d/desktop-release/
 
 # Blender working backups / large source scenes
 assets_3d/blender/*.blend

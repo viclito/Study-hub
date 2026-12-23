@@ -92,7 +92,9 @@ import {
   showStudyTimerNotification,
   showWebCheckInNotification,
   stopNativeAlarmSound,
+  subscribeDesktopAlarms,
   syncEveningGoalReminder,
+  updateDesktopTrayTimer,
 } from './net/timerNotification';
 import { getCrowdSeatedSeatIds, MAX_LOBBY_CAPACITY } from './world/CrowdManager';
 import { CO_STUDY_AREAS, computeCoStudyChairs, createOverflowSeatForZone, OverflowSeatDef, SEATS } from './world/layout';
@@ -1087,11 +1089,12 @@ export default function App() {
     showStudyTimerNotification(title, text, elapsedSec);
   }, [enteredLobby, authSession?.user.id, isSessionActive, zone, activeMeetingId]);
 
-  // Mirror running timer in the desktop browser tab title when active
+  // Mirror running timer in the desktop browser tab title & Electron system tray tooltip
   useEffect(() => {
     const active = enteredLobby && authSession !== null && (isSessionActive || activeMeetingId !== null);
     if (!active) {
       document.title = 'bervic Study Center';
+      updateDesktopTrayTimer('bervic Study Center', false);
       return;
     }
     const inMeeting = activeMeetingId !== null;
@@ -1102,8 +1105,13 @@ export default function App() {
       : isBreak
         ? breakSeconds
         : focusSeconds;
-    document.title = `${formatHms(sec)} · ${label} · bervic Study Center`;
+    const text = `${formatHms(sec)} · ${label} · bervic Study Center`;
+    document.title = text;
+    updateDesktopTrayTimer(text, true);
   }, [enteredLobby, authSession?.user.id, isSessionActive, activeMeetingId, zone, focusSeconds, breakSeconds, zoneSeconds.MEETING_ROOM]);
+
+  // Listen for desktop Electron main-process alarm triggers (60s looping WAV even when in tray)
+  useEffect(() => subscribeDesktopAlarms(), []);
 
   // Configurable AFK / Presence Check-In (NEVER interrupts Exam Hall or Meetings)
   const isCheckInTracking =

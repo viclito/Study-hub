@@ -16,6 +16,85 @@ export interface VolumeStatus {
   isSilentMode: boolean;
 }
 
+interface DesktopBridge {
+  isDesktop?: boolean;
+  showNotification: (opts: {
+    title: string;
+    body: string;
+    silent?: boolean;
+    urgency?: 'normal' | 'critical' | 'low';
+  }) => Promise<boolean>;
+  setTrayTooltip: (text: string) => void;
+  focusWindow: () => void;
+  setSessionRunning: (running: boolean) => void;
+  scheduleMorningAlarm: (opts: {
+    hour: number;
+    minute: number;
+    goalHours: number;
+    mode: 'alarm' | 'notification';
+    soundId: CheckInSoundId;
+    enabled: boolean;
+  }) => void;
+  cancelMorningAlarm: () => void;
+  syncEveningGoal: (opts: {
+    goalHours: number;
+    focusSeconds: number;
+    busyBlocksJson?: string;
+    enabled: boolean;
+  }) => void;
+  onAlarmTrigger?: (cb: (payload: { mode: string; soundId: CheckInSoundId; durationMs?: number }) => void) => () => void;
+  onStopAlarm?: (cb: () => void) => () => void;
+}
+
+function getDesktopBridge(): DesktopBridge | null {
+  if (typeof window === 'undefined') return null;
+  const b = (window as unknown as { bervicDesktop?: DesktopBridge }).bervicDesktop;
+  return b?.isDesktop ? b : null;
+}
+
+export function isDesktopApp(): boolean {
+  return getDesktopBridge() !== null;
+}
+
+let activeWebAudio: HTMLAudioElement | null = null;
+let activeWebStopTimer: number | null = null;
+
+export function playWavAlert(soundId: CheckInSoundId, loop: boolean, durationMs?: number): boolean {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined') return false;
+  stopWavAlert();
+  try {
+    const audio = new Audio(`/sounds/${soundId}.wav`);
+    audio.loop = loop;
+    audio.volume = loop ? 1.0 : 0.85;
+    activeWebAudio = audio;
+    audio.onended = () => {
+      if (!loop) stopWavAlert();
+    };
+    audio.play().catch(() => {});
+    const maxMs = durationMs ?? (loop ? 60000 : 5000);
+    activeWebStopTimer = window.setTimeout(() => stopWavAlert(), maxMs);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function stopWavAlert(): void {
+  if (activeWebStopTimer !== null) {
+    window.clearTimeout(activeWebStopTimer);
+    activeWebStopTimer = null;
+  }
+  if (activeWebAudio) {
+    try {
+      activeWebAudio.pause();
+      activeWebAudio.currentTime = 0;
+    } catch {
+      // Ignore
+    }
+    activeWebAudio = null;
+  }
+}
+
 interface StudyTimerNotificationNative {
   start(options: { title: string; text: string; elapsedSeconds: number }): Promise<{ shown?: boolean }>;
   stop(): Promise<void>;
@@ -58,6 +137,12 @@ interface StudyTimerNotificationNative {
 const nativeTimer = registerPlugin<StudyTimerNotificationNative>('StudyTimerNotification');
 
 export function showStudyTimerNotification(title: string, text: string, elapsedSeconds: number): void {
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    desktop.setSessionRunning(true);
+    desktop.setTrayTooltip(`${title} · ${text}`);
+    return;
+  }
   if (!Capacitor.isNativePlatform()) return;
   nativeTimer
     .start({
@@ -69,8 +154,36 @@ export function showStudyTimerNotification(title: string, text: string, elapsedS
 }
 
 export function clearStudyTimerNotification(): void {
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    desktop.setSessionRunning(false);
+    desktop.setTrayTooltip('bervic Study Center');
+    return;
+  }
   if (!Capacitor.isNativePlatform()) return;
   nativeTimer.stop().catch(() => {});
+}
+
+export function updateDesktopTrayTimer(tooltip: string, running: boolean): void {
+  const desktop = getDesktopBridge();
+  if (!desktop) return;
+  desktop.setSessionRunning(running);
+  desktop.setTrayTooltip(tooltip);
+}
+
+export function subscribeDesktopAlarms(): () => void {
+  const desktop = getDesktopBridge();
+  if (!desktop) return () => {};
+  const off1 = desktop.onAlarmTrigger?.((payload) => {
+    playWavAlert(payload.soundId || 'focus_pulse', payload.mode === 'alarm', payload.durationMs ?? 60000);
+  });
+  const off2 = desktop.onStopAlarm?.(() => {
+    stopWavAlert();
+  });
+  return () => {
+    off1?.();
+    off2?.();
+  };
 }
 
 export function scheduleCheckInAlarm(
@@ -105,11 +218,21 @@ export function scheduleMorningStudyAlarm(options: {
   soundId: CheckInSoundId;
   enabled: boolean;
 }): void {
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    desktop.scheduleMorningAlarm(options);
+    return;
+  }
   if (!Capacitor.isNativePlatform()) return;
   nativeTimer.scheduleMorningAlarm(options).catch(() => {});
 }
 
 export function cancelMorningStudyAlarm(): void {
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    desktop.cancelMorningAlarm();
+    return;
+  }
   if (!Capacitor.isNativePlatform()) return;
   nativeTimer.cancelMorningAlarm().catch(() => {});
 }
@@ -120,23 +243,34 @@ export function syncEveningGoalReminder(options: {
   busyBlocksJson?: string;
   enabled: boolean;
 }): void {
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    desktop.syncEveningGoal(options);
+    return;
+  }
   if (!Capacitor.isNativePlatform()) return;
   nativeTimer.syncEveningGoal(options).catch(() => {});
 }
 
 export function previewNativeSound(alertMode: CheckInAlertMode, soundId: CheckInSoundId): boolean {
-  if (!Capacitor.isNativePlatform()) return false;
-  nativeTimer.previewSound({ alertMode, soundId }).catch(() => {});
-  return true;
+  if (Capacitor.isNativePlatform()) {
+    nativeTimer.previewSound({ alertMode, soundId }).catch(() => {});
+    return true;
+  }
+  return playWavAlert(soundId, false, 4000);
 }
 
 export function startNativeAlarmAlert(alertMode: CheckInAlertMode, soundId: CheckInSoundId): boolean {
-  if (!Capacitor.isNativePlatform()) return false;
-  nativeTimer.playAlarmAlert({ alertMode, soundId }).catch(() => {});
-  return true;
+  if (Capacitor.isNativePlatform()) {
+    nativeTimer.playAlarmAlert({ alertMode, soundId }).catch(() => {});
+    return true;
+  }
+  const isAlarm = alertMode === 'alarm';
+  return playWavAlert(soundId, isAlarm, isAlarm ? 60000 : 4000);
 }
 
 export function stopNativeAlarmSound(): void {
+  stopWavAlert();
   if (!Capacitor.isNativePlatform()) return;
   nativeTimer.stopAlarmSound().catch(() => {});
 }
@@ -182,7 +316,7 @@ export async function consumeBackgroundCheckInState(): Promise<{
 }
 
 export function requestWebNotificationPermission(): void {
-  if (Capacitor.isNativePlatform()) return;
+  if (Capacitor.isNativePlatform() || isDesktopApp()) return;
   if (typeof window === 'undefined' || typeof Notification === 'undefined') return;
   if (Notification.permission === 'default') {
     Notification.requestPermission().catch(() => {});
@@ -190,6 +324,18 @@ export function requestWebNotificationPermission(): void {
 }
 
 export function showWebCheckInNotification(zoneLabel: string, onClick?: () => void): void {
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    desktop
+      .showNotification({
+        title: `Still in ${zoneLabel}?`,
+        body: 'Click to confirm and keep your study timer running.',
+        silent: true, // WAV alarm handles audio cleanly without double-beeping
+        urgency: 'critical',
+      })
+      .catch(() => {});
+    return;
+  }
   if (Capacitor.isNativePlatform()) return;
   if (typeof window === 'undefined' || typeof Notification === 'undefined') return;
   if (Notification.permission !== 'granted') return;
