@@ -451,38 +451,41 @@ export function DoubtWhiteboardModal({
       style={{
         position: 'fixed',
         inset: 0,
-        background: 'rgba(44, 48, 46, 0.35)',
+        background: 'rgba(30, 33, 31, 0.38)',
+        backdropFilter: 'blur(4px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        zIndex: 50,
-        padding: 16,
+        zIndex: 55,
+        padding: 14,
       }}
     >
       <div
         style={{
-          width: 'min(980px, 100%)',
-          maxHeight: 'min(690px, 94vh)',
-          background: 'var(--paper)',
-          border: '1.5px solid var(--border)',
-          borderRadius: 18,
+          width: 'min(920px, 100%)',
+          maxHeight: '90dvh',
+          background:
+            'radial-gradient(115% 65% at 12% 0%, #f1e6b8 0%, rgba(241,230,184,0) 60%), radial-gradient(105% 70% at 92% 4%, #dceadf 0%, rgba(220,234,223,0) 58%), linear-gradient(180deg, #f4f1e6 0%, #eceee8 52%, #e6ebe3 100%)',
+          border: '1px solid rgba(44, 48, 46, 0.08)',
+          borderRadius: 24,
           padding: 18,
           display: 'flex',
           flexDirection: 'column',
-          gap: 10,
+          gap: 12,
           overflow: 'hidden',
+          boxShadow: '0 20px 50px rgba(30, 33, 31, 0.18)',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <div>
-            <h2 style={{ fontSize: 18, fontWeight: 700 }}>
+            <h2 style={{ fontSize: 18, fontWeight: 800, color: '#1E211F', letterSpacing: '-0.02em' }}>
               {mode === 'meeting'
                 ? activeMeeting
-                  ? `${activeMeeting.title} — Private Meeting`
-                  : 'Group Meeting Room — Collaboration Stage'
+                  ? activeMeeting.title
+                  : 'Meeting'
                 : active
                   ? active.title
-                  : 'Doubt Clearing & Group Discussion'}
+                  : 'Doubts'}
             </h2>
             {mode === 'meeting' && activeMeeting && (
               <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
@@ -504,15 +507,17 @@ export function DoubtWhiteboardModal({
               <button
                 onClick={() => setShowAsk((v) => !v)}
                 style={{
-                  background: 'var(--slate)',
-                  color: '#fff',
+                  background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+                  color: '#1E211F',
                   border: 'none',
-                  borderRadius: 10,
-                  padding: '8px 14px',
-                  fontWeight: 600,
+                  borderRadius: 999,
+                  padding: '8px 16px',
+                  fontSize: 13,
+                  fontWeight: 700,
+                  boxShadow: '0 4px 12px rgba(245,170,8,0.22)',
                 }}
               >
-                {showAsk ? 'Cancel' : 'Ask a Doubt'}
+                {showAsk ? 'Cancel' : 'Ask Doubt'}
               </button>
             )}
             {mode === 'doubt' && active && (
@@ -522,31 +527,36 @@ export function DoubtWhiteboardModal({
                   setActiveId(null);
                 }}
                 style={{
-                  background: 'var(--sage)',
-                  color: '#fff',
+                  background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+                  color: '#1E211F',
                   border: 'none',
-                  borderRadius: 10,
-                  padding: '8px 12px',
-                  fontWeight: 600,
+                  borderRadius: 999,
+                  padding: '8px 14px',
+                  fontSize: 12.5,
+                  fontWeight: 700,
                   display: 'flex',
                   alignItems: 'center',
                   gap: 6,
                 }}
               >
-                <CheckCircle2 size={16} /> Mark Solved
+                <CheckCircle2 size={15} /> Solved
               </button>
             )}
             <button
               onClick={onClose}
               style={{
-                border: '1px solid var(--border)',
-                background: 'var(--card-elevated)',
-                borderRadius: 10,
-                padding: 6,
+                border: '1px solid rgba(44, 48, 46, 0.08)',
+                background: '#fff',
+                borderRadius: 999,
+                width: 34,
+                height: 34,
                 display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                boxShadow: '0 2px 8px rgba(44,48,46,0.05)',
               }}
             >
-              <X size={18} />
+              <X size={17} color="#1E211F" />
             </button>
           </div>
         </div>
@@ -794,13 +804,14 @@ export function DoubtWhiteboardModal({
                   setDesc('');
                 }}
                 style={{
-                  background: 'var(--card)',
-                  border: '1.5px solid var(--border)',
-                  borderRadius: 12,
-                  padding: 12,
+                  background: '#fff',
+                  border: '1px solid rgba(44, 48, 46, 0.06)',
+                  borderRadius: 20,
+                  padding: 14,
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: 8,
+                  gap: 10,
+                  boxShadow: '0 4px 14px rgba(44,48,46,0.04)',
                 }}
               >
                 <div style={{ display: 'flex', gap: 8 }}>
@@ -810,69 +821,80 @@ export function DoubtWhiteboardModal({
                     placeholder="Subject"
                     style={{
                       flex: 1,
-                      border: '1.5px solid var(--border)',
-                      borderRadius: 10,
-                      padding: '8px 10px',
-                      background: 'var(--card-elevated)',
+                      border: '1px solid rgba(44,48,46,0.08)',
+                      borderRadius: 999,
+                      padding: '10px 14px',
+                      background: '#faf9f5',
+                      outline: 'none',
+                      fontSize: 13,
                     }}
                   />
                   <select
                     value={boothId}
                     onChange={(e) => setBoothId(e.target.value)}
                     style={{
-                      border: '1.5px solid var(--border)',
-                      borderRadius: 10,
-                      padding: '8px 10px',
-                      background: 'var(--card-elevated)',
+                      border: '1px solid rgba(44,48,46,0.08)',
+                      borderRadius: 999,
+                      padding: '0 14px',
+                      background: '#faf9f5',
+                      fontWeight: 600,
+                      outline: 'none',
                     }}
                   >
-                    <option value="doubt-booth-1">Doubt Booth 1</option>
-                    <option value="doubt-booth-2">Doubt Booth 2</option>
-                    <option value="doubt-booth-3">Doubt Booth 3</option>
+                    <option value="doubt-booth-1">Booth 1</option>
+                    <option value="doubt-booth-2">Booth 2</option>
+                    <option value="doubt-booth-3">Booth 3</option>
                   </select>
                 </div>
                 <input
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Question title"
+                  placeholder="Title"
                   style={{
-                    border: '1.5px solid var(--border)',
-                    borderRadius: 10,
-                    padding: '8px 10px',
-                    background: 'var(--card-elevated)',
+                    border: '1px solid rgba(44,48,46,0.08)',
+                    borderRadius: 999,
+                    padding: '10px 14px',
+                    background: '#faf9f5',
+                    outline: 'none',
+                    fontSize: 13,
                   }}
                 />
                 <textarea
                   value={desc}
                   onChange={(e) => setDesc(e.target.value)}
                   rows={2}
-                  placeholder="Describe where you are stuck..."
+                  placeholder="Write your doubt..."
                   style={{
-                    border: '1.5px solid var(--border)',
-                    borderRadius: 10,
-                    padding: '8px 10px',
-                    background: 'var(--card-elevated)',
+                    border: '1px solid rgba(44,48,46,0.08)',
+                    borderRadius: 16,
+                    padding: '10px 14px',
+                    background: '#faf9f5',
+                    outline: 'none',
+                    fontSize: 13,
+                    resize: 'none',
                   }}
                 />
                 <button
                   type="submit"
                   style={{
-                    alignSelf: 'flex-end',
-                    background: 'var(--terracotta)',
-                    color: '#fff',
+                    width: '100%',
+                    background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+                    color: '#1E211F',
                     border: 'none',
-                    borderRadius: 10,
-                    padding: '8px 16px',
+                    borderRadius: 999,
+                    height: 44,
                     fontWeight: 700,
+                    fontSize: 13.5,
+                    boxShadow: '0 6px 16px rgba(245,170,8,0.22)',
                   }}
                 >
-                  Post & Open Discussion Booth
+                  Post Doubt
                 </button>
               </form>
             )}
             {tickets.length === 0 ? (
-              <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)' }}>
-                No active doubts right now. Post one to open a discussion booth with whiteboard, mic, camera &amp; screen share.
+              <div style={{ padding: 32, textAlign: 'center', color: '#73766E', fontSize: 13 }}>
+                No doubts yet. Tap <strong>Ask Doubt</strong> to start.
               </div>
             ) : (
               tickets.map((t) => (

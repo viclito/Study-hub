@@ -1508,14 +1508,17 @@ export default function App() {
 
         {navMenu === 'joystick' && (
           <div
-            className="hud-pill"
             style={{
               pointerEvents: 'auto',
-              padding: 8,
+              padding: 6,
               display: 'flex',
               gap: 6,
-              flexWrap: 'wrap',
               justifyContent: 'center',
+              background: 'rgba(255,255,255,0.9)',
+              borderRadius: 999,
+              border: '1px solid rgba(44,48,46,0.08)',
+              boxShadow: '0 8px 24px rgba(30,33,31,0.10)',
+              backdropFilter: 'blur(10px)',
             }}
           >
             <button
@@ -1524,63 +1527,56 @@ export default function App() {
                 setShowJoystick((v) => !v);
               }}
               style={{
-                border: '1px solid var(--border)',
-                borderRadius: 10,
-                padding: '9px 14px',
+                border: 'none',
+                borderRadius: 999,
+                padding: '9px 18px',
                 fontSize: 12.5,
                 fontWeight: 700,
-                background: showJoystick ? 'var(--slate)' : 'var(--card-elevated)',
-                color: showJoystick ? '#fff' : 'var(--ink)',
+                background: showJoystick
+                  ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)'
+                  : 'transparent',
+                color: '#1E211F',
                 display: 'flex',
                 alignItems: 'center',
                 gap: 6,
+                boxShadow: showJoystick ? '0 4px 12px rgba(245,170,8,0.24)' : 'none',
               }}
             >
               <Gamepad2 size={15} /> {showJoystick ? 'Hide Joystick' : 'Show Joystick'}
             </button>
-            <button
-              onClick={() =>
-                setCrowdPeers((c) => (c > 0 ? 0 : MAX_LOBBY_CAPACITY - 1))
-              }
-              style={{
-                border: '1px solid var(--border)',
-                borderRadius: 10,
-                padding: '9px 14px',
-                fontSize: 12.5,
-                fontWeight: 700,
-                background: crowdPeers > 0 ? 'var(--sage)' : 'var(--card-elevated)',
-                color: crowdPeers > 0 ? '#fff' : 'var(--ink)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-              }}
-            >
-              <Users size={15} /> {crowdPeers > 0 ? `Crowd: ${crowdPeers + 1}/50` : 'Crowd: Solo'}
-            </button>
           </div>
         )}
 
-        {/* Single Clean Row: Responsive Mobile Navigation Bar */}
+        {/* Unified bervic Pill Bottom Navigation Bar */}
         <div
-          className="hud-pill mobile-bottom-nav"
+          className="mobile-bottom-nav"
           style={{
             pointerEvents: 'auto',
             display: 'flex',
             alignItems: 'center',
-            gap: 6,
-            padding: '6px 8px',
+            gap: 4,
+            padding: '5px 6px',
+            background: 'rgba(255, 255, 255, 0.90)',
+            borderRadius: 999,
+            border: '1px solid rgba(44, 48, 46, 0.08)',
+            boxShadow: '0 10px 28px rgba(30, 33, 31, 0.12)',
+            backdropFilter: 'blur(12px)',
           }}
         >
           <button
             onClick={() => setNavMenu((m) => (m === 'rooms' ? null : 'rooms'))}
             style={{
               border: 'none',
-              borderRadius: 10,
+              borderRadius: 999,
               padding: '8px 14px',
               fontSize: 12.5,
               fontWeight: 700,
-              color: navMenu === 'rooms' ? '#fff' : 'var(--ink)',
-              background: navMenu === 'rooms' ? 'var(--slate)' : 'transparent',
+              color: navMenu === 'rooms' ? '#1E211F' : '#575B54',
+              background:
+                navMenu === 'rooms'
+                  ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)'
+                  : 'transparent',
+              boxShadow: navMenu === 'rooms' ? '0 4px 12px rgba(245,170,8,0.24)' : 'none',
               display: 'flex',
               alignItems: 'center',
               gap: 6,
@@ -1589,19 +1585,23 @@ export default function App() {
           >
             <Compass size={15} />
             <span>Rooms{pendingCoStudyCount > 0 ? ` (${pendingCoStudyCount})` : ''}</span>
-            <ChevronUp className="nav-chevron" size={13} style={{ opacity: 0.7 }} />
+            <ChevronUp className="nav-chevron" size={13} style={{ opacity: 0.65 }} />
           </button>
 
           <button
             onClick={() => setNavMenu((m) => (m === 'tools' ? null : 'tools'))}
             style={{
               border: 'none',
-              borderRadius: 10,
+              borderRadius: 999,
               padding: '8px 14px',
               fontSize: 12.5,
               fontWeight: 700,
-              color: navMenu === 'tools' ? '#fff' : 'var(--terracotta)',
-              background: navMenu === 'tools' ? 'var(--terracotta)' : 'rgba(217,130,69,0.12)',
+              color: navMenu === 'tools' ? '#1E211F' : '#575B54',
+              background:
+                navMenu === 'tools'
+                  ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)'
+                  : 'transparent',
+              boxShadow: navMenu === 'tools' ? '0 4px 12px rgba(245,170,8,0.24)' : 'none',
               display: 'flex',
               alignItems: 'center',
               gap: 6,
@@ -1610,7 +1610,7 @@ export default function App() {
           >
             <LayoutGrid size={15} />
             <span>Tools{waitingBoothIds.size > 0 ? ` (${waitingBoothIds.size})` : ''}</span>
-            <ChevronUp className="nav-chevron" size={13} style={{ opacity: 0.7 }} />
+            <ChevronUp className="nav-chevron" size={13} style={{ opacity: 0.65 }} />
           </button>
 
           <button
@@ -1620,12 +1620,16 @@ export default function App() {
             }}
             style={{
               border: 'none',
-              borderRadius: 10,
+              borderRadius: 999,
               padding: '8px 14px',
               fontSize: 12.5,
               fontWeight: 700,
-              color: 'var(--ink)',
-              background: 'rgba(44,48,46,0.08)',
+              color: modal === 'avatar' ? '#1E211F' : '#575B54',
+              background:
+                modal === 'avatar'
+                  ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)'
+                  : 'transparent',
+              boxShadow: modal === 'avatar' ? '0 4px 12px rgba(245,170,8,0.24)' : 'none',
               display: 'flex',
               alignItems: 'center',
               gap: 6,
@@ -1639,12 +1643,16 @@ export default function App() {
             onClick={() => setNavMenu((m) => (m === 'joystick' ? null : 'joystick'))}
             style={{
               border: 'none',
-              borderRadius: 10,
+              borderRadius: 999,
               padding: '8px 14px',
               fontSize: 12.5,
               fontWeight: 700,
-              color: navMenu === 'joystick' ? '#fff' : showJoystick ? 'var(--slate)' : 'var(--ink-muted)',
-              background: navMenu === 'joystick' ? 'var(--slate)' : 'rgba(59,110,140,0.10)',
+              color: navMenu === 'joystick' ? '#1E211F' : '#575B54',
+              background:
+                navMenu === 'joystick'
+                  ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)'
+                  : 'transparent',
+              boxShadow: navMenu === 'joystick' ? '0 4px 12px rgba(245,170,8,0.24)' : 'none',
               display: 'flex',
               alignItems: 'center',
               gap: 6,
@@ -1653,7 +1661,7 @@ export default function App() {
           >
             <Gamepad2 size={15} />
             <span>Joystick</span>
-            <ChevronUp className="nav-chevron" size={13} style={{ opacity: 0.7 }} />
+            <ChevronUp className="nav-chevron" size={13} style={{ opacity: 0.65 }} />
           </button>
         </div>
       </div>

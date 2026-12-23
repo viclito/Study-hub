@@ -109,65 +109,67 @@ export function AnalyticsModal({
       style={{
         position: 'fixed',
         inset: 0,
-        background: 'rgba(44, 48, 46, 0.36)',
+        background: 'rgba(30, 33, 31, 0.38)',
+        backdropFilter: 'blur(4px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         zIndex: 55,
-        padding:
-          'calc(10px + env(safe-area-inset-top, 0px)) 10px calc(10px + env(safe-area-inset-bottom, 0px))',
+        padding: 14,
       }}
     >
       <div
         style={{
-          width: 'min(660px, 100%)',
-          maxHeight: '90dvh',
+          width: 'min(580px, 100%)',
+          maxHeight: '88dvh',
           overflowY: 'auto',
-          background: 'var(--paper)',
-          border: '1.5px solid var(--border)',
-          borderRadius: 18,
-          padding: 16,
+          background:
+            'radial-gradient(115% 65% at 12% 0%, #f1e6b8 0%, rgba(241,230,184,0) 60%), radial-gradient(105% 70% at 92% 4%, #dceadf 0%, rgba(220,234,223,0) 58%), linear-gradient(180deg, #f4f1e6 0%, #eceee8 52%, #e6ebe3 100%)',
+          border: '1px solid rgba(44, 48, 46, 0.08)',
+          borderRadius: 24,
+          padding: 18,
           display: 'flex',
           flexDirection: 'column',
-          gap: 14,
+          gap: 12,
+          boxShadow: '0 20px 50px rgba(30, 33, 31, 0.18)',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div>
-            <h2 style={{ fontSize: 17, fontWeight: 700 }}>Study Stats & Daily Progress</h2>
-            <p style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-              Daily focus history, peak days, and where to improve
-            </p>
-          </div>
+          <h2 style={{ fontSize: 18, fontWeight: 800, color: '#1E211F', letterSpacing: '-0.02em' }}>Stats</h2>
           <button
             onClick={onClose}
             style={{
               marginLeft: 'auto',
-              border: '1px solid var(--border)',
-              background: 'var(--card-elevated)',
-              borderRadius: 10,
-              padding: 6,
+              border: '1px solid rgba(44, 48, 46, 0.08)',
+              background: '#fff',
+              borderRadius: 999,
+              width: 34,
+              height: 34,
               display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              boxShadow: '0 2px 8px rgba(44,48,46,0.05)',
             }}
           >
-            <X size={18} />
+            <X size={17} color="#1E211F" />
           </button>
         </div>
 
         {/* Today summary */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
           {[
-            { label: "Today's Focus", val: formatHms(focusSeconds), dot: 'var(--slate)' },
-            { label: "Today's Breaks", val: formatHms(breakSeconds), dot: 'var(--terracotta)' },
-            { label: 'Helper Karma', val: `${helperPoints} pts`, dot: 'var(--sage)' },
+            { label: 'Focus', val: formatHms(focusSeconds), dot: '#F5AA08' },
+            { label: 'Breaks', val: formatHms(breakSeconds), dot: '#D98245' },
+            { label: 'Points', val: `${helperPoints}`, dot: '#5D8A66' },
           ].map((m) => (
             <div
               key={m.label}
               style={{
-                background: 'var(--card-elevated)',
-                border: '1.5px solid var(--border)',
-                borderRadius: 12,
-                padding: '10px 10px',
+                background: '#fff',
+                border: '1px solid rgba(44, 48, 46, 0.06)',
+                borderRadius: 18,
+                padding: '11px 12px',
+                boxShadow: '0 4px 12px rgba(44,48,46,0.04)',
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--ink-muted)' }}>
@@ -185,41 +187,43 @@ export function AnalyticsModal({
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
           <div
             style={{
-              background: 'rgba(93, 138, 102, 0.12)',
-              border: '1.5px solid rgba(93, 138, 102, 0.4)',
-              borderRadius: 12,
-              padding: 11,
+              background: '#fff',
+              border: '1px solid rgba(93, 138, 102, 0.28)',
+              borderRadius: 18,
+              padding: 12,
+              boxShadow: '0 4px 12px rgba(44,48,46,0.04)',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 700, color: 'var(--sage)' }}>
-              <Flame size={14} /> Most Productive Day
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 700, color: '#4E7C57' }}>
+              <Flame size={14} /> Best Day
             </div>
-            <div style={{ fontSize: 14, fontWeight: 700, marginTop: 4 }}>
+            <div style={{ fontSize: 14, fontWeight: 700, marginTop: 4, color: '#1E211F' }}>
               {bestDay.focusSeconds > 0 ? formatDayLabel(bestDay.date) : 'No sessions yet'}
             </div>
-            <div className="mono-timer" style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
-              {bestDay.focusSeconds > 0 ? `${formatHms(bestDay.focusSeconds)} focused` : 'Start studying to track'}
+            <div className="mono-timer" style={{ fontSize: 12, color: '#73766E', marginTop: 2 }}>
+              {bestDay.focusSeconds > 0 ? formatHms(bestDay.focusSeconds) : '—'}
             </div>
           </div>
 
           <div
             style={{
-              background: 'rgba(217, 130, 69, 0.12)',
-              border: '1.5px solid rgba(217, 130, 69, 0.4)',
-              borderRadius: 12,
-              padding: 11,
+              background: '#fff',
+              border: '1px solid rgba(245, 170, 8, 0.35)',
+              borderRadius: 18,
+              padding: 12,
+              boxShadow: '0 4px 12px rgba(44,48,46,0.04)',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 700, color: 'var(--terracotta)' }}>
-              <TrendingDown size={14} /> Lacking / Lowest Day
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 700, color: '#C48A06' }}>
+              <TrendingDown size={14} /> Lowest Day
             </div>
-            <div style={{ fontSize: 14, fontWeight: 700, marginTop: 4 }}>
+            <div style={{ fontSize: 14, fontWeight: 700, marginTop: 4, color: '#1E211F' }}>
               {lackingDay.date !== bestDay.date || lackingDay.focusSeconds === 0
                 ? formatDayLabel(lackingDay.date)
-                : 'Only 1 active day'}
+                : 'Only 1 day'}
             </div>
-            <div className="mono-timer" style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
-              {lackingDay.focusSeconds > 0 ? `${formatHms(lackingDay.focusSeconds)} focused` : '0s focused so far'}
+            <div className="mono-timer" style={{ fontSize: 12, color: '#73766E', marginTop: 2 }}>
+              {lackingDay.focusSeconds > 0 ? formatHms(lackingDay.focusSeconds) : '0s'}
             </div>
           </div>
         </div>
@@ -227,13 +231,14 @@ export function AnalyticsModal({
         {/* Last 7 Days Bar Chart */}
         <div
           style={{
-            background: 'var(--card-elevated)',
-            border: '1.5px solid var(--border)',
-            borderRadius: 12,
-            padding: 12,
+            background: '#fff',
+            border: '1px solid rgba(44, 48, 46, 0.06)',
+            borderRadius: 18,
+            padding: 14,
             display: 'flex',
             flexDirection: 'column',
             gap: 10,
+            boxShadow: '0 4px 12px rgba(44,48,46,0.04)',
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -299,16 +304,17 @@ export function AnalyticsModal({
         {/* Daily Breakdown Table */}
         <div
           style={{
-            background: 'var(--card-elevated)',
-            border: '1.5px solid var(--border)',
-            borderRadius: 12,
-            padding: 12,
+            background: '#fff',
+            border: '1px solid rgba(44, 48, 46, 0.06)',
+            borderRadius: 18,
+            padding: 14,
             display: 'flex',
             flexDirection: 'column',
             gap: 6,
+            boxShadow: '0 4px 12px rgba(44,48,46,0.04)',
           }}
         >
-          <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 2 }}>Day-by-Day Breakdown</div>
+          <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 2 }}>Daily Log</div>
           {[...last7Days].reverse().map((day) => {
             const status =
               day.focusSeconds === 0
@@ -363,16 +369,17 @@ export function AnalyticsModal({
         {/* Time by Study Space */}
         <div
           style={{
-            background: 'var(--card-elevated)',
-            border: '1.5px solid var(--border)',
-            borderRadius: 12,
-            padding: 12,
+            background: '#fff',
+            border: '1px solid rgba(44, 48, 46, 0.06)',
+            borderRadius: 18,
+            padding: 14,
             display: 'flex',
             flexDirection: 'column',
             gap: 8,
+            boxShadow: '0 4px 12px rgba(44,48,46,0.04)',
           }}
         >
-          <div style={{ fontSize: 13, fontWeight: 700 }}>Time by Study Space (Today)</div>
+          <div style={{ fontSize: 13, fontWeight: 700 }}>By Room</div>
           {(['EXAM_HALL', 'STUDY_CENTER', 'DOUBT_CENTER', 'CO_STUDY', 'MEETING_ROOM', 'LOUNGE'] as ZoneType[]).map(
             (z) => {
               const s = zoneSeconds[z] ?? 0;
