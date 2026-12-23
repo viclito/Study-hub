@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
@@ -27,13 +28,25 @@ public class GoogleTokenVerifierService {
      */
     @SuppressWarnings("unchecked")
     public GoogleProfile verifyIdToken(String idToken) {
-        Map<String, Object> payload = restClient.get()
-                .uri("https://oauth2.googleapis.com/tokeninfo?id_token={token}", idToken)
-                .retrieve()
-                .body(Map.class);
+        Map<String, Object> payload;
+        try {
+            payload = restClient.get()
+                    .uri("https://oauth2.googleapis.com/tokeninfo?id_token={token}", idToken)
+                    .retrieve()
+                    .body(Map.class);
+        } catch (RestClientResponseException ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "Google rejected the ID token (" + ex.getStatusCode().value() + ")"
+            );
+        }
 
         if (payload == null || !properties.google().clientId().equals(payload.get("aud"))) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid Google ID token audience");
+            Object actualAud = payload == null ? "null" : payload.get("aud");
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "Google Client ID mismatch (server expects a different audience than " + actualAud + ")"
+            );
         }
         String sub = asString(payload.get("sub"));
         String email = asString(payload.get("email"));

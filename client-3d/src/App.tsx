@@ -88,48 +88,7 @@ const INITIAL_HALLS: HallSettings[] = [
   },
 ];
 
-const INITIAL_ROOM_GROUPS: RoomGroupSession[] = [
-  {
-    id: 'mtg-1',
-    kind: 'MEETING',
-    title: 'Algorithms Sprint Sync',
-    inviteCode: 'MTG-402',
-    hostName: 'Maya',
-    isMyGroup: false,
-    areaId: 'meeting-main',
-    maxMembers: 6,
-    approvedMembers: ['Maya', 'Leo'],
-    pendingRequests: [],
-    myStatus: 'NONE',
-  },
-  {
-    id: 'mtg-2',
-    kind: 'MEETING',
-    title: 'Placement Committee',
-    inviteCode: 'MTG-715',
-    hostName: 'Priya',
-    isMyGroup: false,
-    areaId: 'meeting-main',
-    maxMembers: 8,
-    approvedMembers: ['Priya', 'Vikram', 'Neha'],
-    pendingRequests: [],
-    myStatus: 'NONE',
-  },
-  {
-    id: 'cs-1',
-    kind: 'CO_STUDY',
-    title: 'Physics Problem Set',
-    hostName: 'Study Learner',
-    isMyGroup: true,
-    areaId: 'costudy-table-1',
-    maxMembers: 4,
-    approvedMembers: ['Study Learner', 'Riya', 'Karthik'],
-    pendingRequests: [
-      { userId: 'req-arjun', name: 'Arjun (extra learner)', state: 'PENDING' },
-    ],
-    myStatus: 'HOST',
-  },
-];
+const INITIAL_ROOM_GROUPS: RoomGroupSession[] = [];
 
 export default function App() {
   const joystickRef = useRef({ x: 0, y: 0 });
@@ -1115,7 +1074,7 @@ export default function App() {
       )}
 
       {/* Seat notice toast & subtle 10s auto-seat countdown */}
-      {(seatNotice || (!seatedSpot && idleInRoomSeconds >= 2 && zone !== 'LOBBY' && zone !== 'LECTURER_ROOM' && (zone !== 'MEETING_ROOM' || activeMeetingId !== null))) && (
+      {!authError && (seatNotice || (!seatedSpot && idleInRoomSeconds >= 2 && zone !== 'LOBBY' && zone !== 'LECTURER_ROOM' && (zone !== 'MEETING_ROOM' || activeMeetingId !== null))) && (
         <div
           style={{
             position: 'fixed',

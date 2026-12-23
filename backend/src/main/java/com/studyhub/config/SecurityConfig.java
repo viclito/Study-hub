@@ -29,7 +29,7 @@ public class SecurityConfig {
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, "/api/auth/google/token", "/api/auth/google/code", "/api/auth/guest").permitAll()
-                        .requestMatchers("/actuator/health", "/ws/**").permitAll()
+                        .requestMatchers("/actuator/health", "/ws/**", "/error").permitAll()
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)
