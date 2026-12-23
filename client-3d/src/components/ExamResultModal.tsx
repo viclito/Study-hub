@@ -53,6 +53,15 @@ export function deleteExamResult(id: string): ExamResultRecord[] {
   return next;
 }
 
+export function replaceExamResults(records: ExamResultRecord[]): void {
+  try {
+    const sorted = [...records].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    window.localStorage.setItem(EXAM_RESULTS_KEY, JSON.stringify(sorted.slice(0, 200)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 interface ExamResultModalProps {
   defaultExamHint?: string;
   durationSeconds?: number;

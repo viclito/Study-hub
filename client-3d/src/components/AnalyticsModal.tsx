@@ -28,7 +28,18 @@ export function saveTodayToHistory(focusSeconds: number, breakSeconds: number): 
     const list = loadDailyHistory().filter((r) => r.date !== today);
     list.push({ date: today, focusSeconds, breakSeconds });
     list.sort((a, b) => a.date.localeCompare(b.date));
-    const trimmed = list.slice(-30);
+    const trimmed = list.slice(-90);
+    window.localStorage.setItem(HISTORY_KEY, JSON.stringify(trimmed));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function replaceDailyHistory(records: DailyStudyRecord[]): void {
+  try {
+    const trimmed = [...records]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(-90);
     window.localStorage.setItem(HISTORY_KEY, JSON.stringify(trimmed));
   } catch {
     // Ignore storage quota errors

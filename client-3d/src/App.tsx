@@ -12,7 +12,12 @@ import {
   User,
   Users,
 } from 'lucide-react';
-import { AnalyticsModal, saveTodayToHistory } from './components/AnalyticsModal';
+import {
+  AnalyticsModal,
+  loadDailyHistory,
+  replaceDailyHistory,
+  saveTodayToHistory,
+} from './components/AnalyticsModal';
 import { AvatarCustomizerModal } from './components/AvatarCustomizerModal';
 import {
   AwayPausedModal,
@@ -30,6 +35,7 @@ import {
   ExamResultModal,
   ExamResultRecord,
   loadExamResults,
+  replaceExamResults,
   saveExamResult,
 } from './components/ExamResultModal';
 import { LecturerControlModal } from './components/LecturerControlModal';
@@ -56,6 +62,13 @@ import {
   updateHallApi,
 } from './net/studyHubNet';
 import { signInWithGoogleNative, signOutGoogleNative } from './net/googleAuth';
+import {
+  deleteExamResultApi,
+  fetchCloudStats,
+  mergeDailyHistory,
+  pushDailyStats,
+  pushExamResult,
+} from './net/statsSync';
 import {
   cancelCheckInAlarm,
   CheckInAlertMode,
@@ -123,6 +136,17 @@ const INITIAL_HALLS: HallSettings[] = [
 
 const INITIAL_ROOM_GROUPS: RoomGroupSession[] = [];
 const ENTERED_LOBBY_STORAGE_KEY = 'studyhub_entered_lobby_v1';
+const STATS_OWNER_STORAGE_KEY = 'studyhub_stats_owner_v1';
+const EMPTY_ZONES: Record<ZoneType, number> = {
+  LOBBY: 0,
+  EXAM_HALL: 0,
+  STUDY_CENTER: 0,
+  DOUBT_CENTER: 0,
+  CO_STUDY: 0,
+  MEETING_ROOM: 0,
+  LOUNGE: 0,
+  LECTURER_ROOM: 0,
+};
 const CHECK_IN_INTERVAL_STORAGE_KEY = 'studyhub_checkin_interval_v1';
 const CHECK_IN_ALERT_MODE_STORAGE_KEY = 'studyhub_checkin_alert_mode_v1';
 const ALLOWED_CHECK_IN_MINUTES = new Set([0, 5, 10, 15, 30, 60]);
@@ -453,6 +477,82 @@ export default function App() {
         // Keep initial local classrooms if DB has none yet
       }
 
+      // Sync daily study stats & exam scores from the user's cloud account (persists across APK reinstalls & devices!)
+      if (!isCancelled() && !session.user.email.endsWith('@studyhub.local')) {
+        try {
+          const cloud = await fetchCloudStats(session.accessToken);
+          if (!isCancelled()) {
+            const today = new Date().toISOString().slice(0, 10);
+            const prevOwner = window.localStorage.getItem(STATS_OWNER_STORAGE_KEY);
+            const sameOwner = prevOwner === session.user.id;
+            const cloudToday = cloud.daily.find((d) => d.date === today);
+
+            if (sameOwner) {
+              const mergedDaily = mergeDailyHistory(loadDailyHistory(), cloud.daily);
+              replaceDailyHistory(mergedDaily);
+              const snap = timerSnapshotRef.current;
+              const nextFocus = Math.max(snap.focusSeconds, cloudToday?.focusSeconds ?? 0);
+              const nextBreak = Math.max(snap.breakSeconds, cloudToday?.breakSeconds ?? 0);
+              const nextZones: Record<ZoneType, number> = { ...snap.zoneSeconds };
+              if (cloudToday?.zoneSeconds) {
+                (Object.keys(EMPTY_ZONES) as ZoneType[]).forEach((z) => {
+                  nextZones[z] = Math.max(nextZones[z] ?? 0, cloudToday.zoneSeconds?.[z] ?? 0);
+                });
+              }
+              setFocusSeconds(nextFocus);
+              setBreakSeconds(nextBreak);
+              setZoneSeconds(nextZones);
+
+              // Merge exam results by id & push any offline-only local exams to cloud
+              const localExams = loadExamResults();
+              const cloudIds = new Set(cloud.exams.map((e) => e.id));
+              const mergedExams = [...cloud.exams, ...localExams.filter((e) => !cloudIds.has(e.id))].sort(
+                (a, b) => (b.createdAt || 0) - (a.createdAt || 0),
+              );
+              replaceExamResults(mergedExams);
+              setExamResults(mergedExams);
+              localExams
+                .filter((e) => !cloudIds.has(e.id))
+                .forEach((e) => pushExamResult(session.accessToken, e).catch(() => {}));
+
+              if (
+                nextFocus > (cloudToday?.focusSeconds ?? 0) ||
+                nextBreak > (cloudToday?.breakSeconds ?? 0)
+              ) {
+                pushDailyStats(session.accessToken, {
+                  date: today,
+                  focusSeconds: nextFocus,
+                  breakSeconds: nextBreak,
+                  zoneSeconds: nextZones,
+                }).catch(() => {});
+              }
+            } else {
+              // Fresh APK install or switched account -> load strictly this account's cloud stats!
+              const nextDaily = cloud.daily.map((d) => ({
+                date: d.date,
+                focusSeconds: d.focusSeconds || 0,
+                breakSeconds: d.breakSeconds || 0,
+              }));
+              replaceDailyHistory(nextDaily);
+              const nextFocus = cloudToday?.focusSeconds ?? 0;
+              const nextBreak = cloudToday?.breakSeconds ?? 0;
+              const nextZones: Record<ZoneType, number> = {
+                ...EMPTY_ZONES,
+                ...(cloudToday?.zoneSeconds ?? {}),
+              };
+              setFocusSeconds(nextFocus);
+              setBreakSeconds(nextBreak);
+              setZoneSeconds(nextZones);
+              replaceExamResults(cloud.exams);
+              setExamResults(cloud.exams);
+              window.localStorage.setItem(STATS_OWNER_STORAGE_KEY, session.user.id);
+            }
+          }
+        } catch {
+          // Offline or backend upgrading — keep local cache intact
+        }
+      }
+
       if (isCancelled()) return null;
       const client = connectStudyHubStomp(session.accessToken, session.user.id, {
         onStatus: (status) => {
@@ -530,6 +630,19 @@ export default function App() {
   );
 
   const handleGoogleSignOut = useCallback(async () => {
+    const snap = timerSnapshotRef.current;
+    if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+      try {
+        await pushDailyStats(authSession.accessToken, {
+          date: new Date().toISOString().slice(0, 10),
+          focusSeconds: snap.focusSeconds,
+          breakSeconds: snap.breakSeconds,
+          zoneSeconds: snap.zoneSeconds,
+        });
+      } catch {
+        // Proceed with sign-out even if offline
+      }
+    }
     clearStudyTimerNotification();
     cancelCheckInAlarm();
     stompClientRef.current?.deactivate();
@@ -538,8 +651,18 @@ export default function App() {
     await signOutGoogleNative();
     setAuthSession(null);
     setEnteredLobby(false);
+    setFocusSeconds(0);
+    setBreakSeconds(0);
+    setZoneSeconds({ ...EMPTY_ZONES });
+    setExamResults([]);
+    setIsSessionActive(false);
+    setSeatedSpot(null);
     try {
       window.localStorage.removeItem(ENTERED_LOBBY_STORAGE_KEY);
+      window.localStorage.removeItem('studyhub_daily_timer_v1');
+      window.localStorage.removeItem('studyhub_daily_history_v1');
+      window.localStorage.removeItem('studyhub_exam_results_v1');
+      window.localStorage.removeItem(STATS_OWNER_STORAGE_KEY);
     } catch {
       // Ignore
     }
@@ -547,7 +670,7 @@ export default function App() {
     livePeersMapRef.current.clear();
     setStompStatus('offline');
     setAuthError(null);
-  }, []);
+  }, [authSession]);
 
   const handleGoogleSignIn = useCallback(async (rememberMe = true) => {
     setAuthBusy(true);
@@ -687,6 +810,22 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [focusSeconds, breakSeconds, zoneSeconds, zone, isSessionActive]);
+
+  // Periodically sync today's study/break/room stats to the user's cloud account (every 15s while studying)
+  useEffect(() => {
+    if (!authSession?.accessToken || authSession.user.email.endsWith('@studyhub.local')) return;
+    if (focusSeconds === 0 && breakSeconds === 0) return;
+    const t = window.setTimeout(() => {
+      const s = timerSnapshotRef.current;
+      pushDailyStats(authSession.accessToken, {
+        date: new Date().toISOString().slice(0, 10),
+        focusSeconds: s.focusSeconds,
+        breakSeconds: s.breakSeconds,
+        zoneSeconds: s.zoneSeconds,
+      }).catch(() => {});
+    }, 15000);
+    return () => window.clearTimeout(t);
+  }, [authSession?.accessToken, authSession?.user.email, Math.floor(focusSeconds / 15), Math.floor(breakSeconds / 15)]);
 
   useEffect(() => {
     let hiddenAt: number | null = null;
@@ -2310,6 +2449,9 @@ export default function App() {
           }}
           onDeleteExam={(id) => {
             setExamResults(deleteExamResult(id));
+            if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+              deleteExamResultApi(authSession.accessToken, id).catch(() => {});
+            }
           }}
           onClose={() => setModal(null)}
         />
@@ -2323,6 +2465,9 @@ export default function App() {
             const next = saveExamResult(entry);
             setExamResults(next);
             setExamPromptDuration(null);
+            if (next[0] && authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+              pushExamResult(authSession.accessToken, next[0]).catch(() => {});
+            }
             const pct =
               entry.totalMarks > 0
                 ? Math.round((entry.marksObtained / entry.totalMarks) * 100)
