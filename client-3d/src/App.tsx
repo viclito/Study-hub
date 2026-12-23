@@ -1722,7 +1722,21 @@ export default function App() {
               setModal(null);
             }
           }}
-          onClose={() => setModal(null)}
+          onClose={() => {
+            const wasCoStudy = modal === 'costudy-access';
+            setModal(null);
+            if (wasCoStudy) {
+              const hasActiveGroup = roomGroups.some(
+                (g) => g.kind === 'CO_STUDY' && (g.myStatus === 'HOST' || g.myStatus === 'APPROVED'),
+              );
+              if (!hasActiveGroup || seatedSpot?.zone === 'CO_STUDY') {
+                setSeatedSpot(null);
+                setIdleInRoomSeconds(0);
+                setWalkGoal({ x: 2.4, z: 1.2, token: Date.now() });
+                showToast('Exited Co-Study booth');
+              }
+            }
+          }}
         />
       )}
 
