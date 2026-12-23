@@ -111,14 +111,9 @@ export function AvatarCustomizerModal({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div>
-            <h2 style={{ fontSize: 18, fontWeight: 700 }}>Customize Your 3D Avatar</h2>
-            <p style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-              Pick a colored hair, top, skirt, boot, or skin tone icon — changes apply live and preserve texture detail.
-            </p>
-          </div>
+          <h2 style={{ fontSize: 17, fontWeight: 700 }}>Avatar</h2>
           <button
-            title="Reset to turnaround defaults"
+            title="Reset defaults"
             onClick={() => {
               const preset = getPreset(config.gender ?? 'female_saree');
               onChange({ ...preset, displayName: config.displayName || preset.displayName });
@@ -128,16 +123,12 @@ export function AvatarCustomizerModal({
               border: '1px solid var(--border)',
               background: 'var(--card-elevated)',
               borderRadius: 10,
-              padding: '6px 10px',
+              padding: 6,
               display: 'flex',
-              alignItems: 'center',
-              gap: 5,
-              fontSize: 12,
-              fontWeight: 600,
               color: 'var(--ink-muted)',
             }}
           >
-            <RotateCcw size={14} /> Reset
+            <RotateCcw size={16} />
           </button>
           <button
             onClick={onClose}
@@ -204,8 +195,8 @@ export function AvatarCustomizerModal({
             }}
           >
             <div>
-              <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 5 }}>
-                Character Model
+              <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>
+                Model
               </label>
               <div style={{ display: 'flex', gap: 8 }}>
                 {([
@@ -237,8 +228,8 @@ export function AvatarCustomizerModal({
             </div>
 
             <div>
-              <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>
-                Display Name
+              <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>
+                Name
               </label>
               <input
                 value={config.displayName}
@@ -459,7 +450,7 @@ export function AvatarCustomizerModal({
                 fontWeight: 700,
               }}
             >
-              Done & Return to Hall
+              Done
             </button>
           </div>
         </div>

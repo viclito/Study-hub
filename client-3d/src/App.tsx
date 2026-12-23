@@ -15,6 +15,7 @@ import { AnalyticsModal, saveTodayToHistory } from './components/AnalyticsModal'
 import { AvatarCustomizerModal } from './components/AvatarCustomizerModal';
 import { DoubtWhiteboardModal } from './components/DoubtWhiteboardModal';
 import { LecturerControlModal } from './components/LecturerControlModal';
+import { LobbyBrowserModal } from './components/LobbyBrowserModal';
 import { RoomAccessModal } from './components/RoomAccessModal';
 import { VirtualJoystick } from './components/VirtualJoystick';
 import {
@@ -173,9 +174,81 @@ export default function App() {
   const [showJoystick, setShowJoystick] = useState(true);
   const [showHudDetails, setShowHudDetails] = useState(false);
   const [role, setRole] = useState<UserRole>('STAFF');
-  const [halls, setHalls] = useState<HallSettings[]>(INITIAL_HALLS);
-  const [activeHallId, setActiveHallId] = useState<string>(INITIAL_HALLS[0].id);
+  const [halls, setHalls] = useState<HallSettings[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('studyhub_lobbies_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as HallSettings[];
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // Fallback to initial lobbies
+    }
+    return INITIAL_HALLS;
+  });
+  const [activeHallId, setActiveHallId] = useState<string>(() => {
+    try {
+      const saved = window.localStorage.getItem('studyhub_active_lobby_v1');
+      if (saved) return saved;
+    } catch {
+      // Ignore
+    }
+    return INITIAL_HALLS[0].id;
+  });
+  const [unlockedInviteCodes, setUnlockedInviteCodes] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('studyhub_unlocked_lobbies_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as string[];
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore
+    }
+    return [];
+  });
   const activeHall = halls.find((h) => h.id === activeHallId) ?? halls[0];
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('studyhub_lobbies_v1', JSON.stringify(halls));
+    } catch {
+      // Ignore
+    }
+  }, [halls]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('studyhub_active_lobby_v1', activeHallId);
+    } catch {
+      // Ignore
+    }
+  }, [activeHallId]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('studyhub_unlocked_lobbies_v1', JSON.stringify(unlockedInviteCodes));
+    } catch {
+      // Ignore
+    }
+  }, [unlockedInviteCodes]);
+
+  // Auto-open shared private lobby when visiting ?lobby=INVITE_CODE
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const code = params.get('lobby');
+      if (!code) return;
+      const upper = code.trim().toUpperCase();
+      setUnlockedInviteCodes((prev) => (prev.includes(upper) ? prev : [...prev, upper]));
+      const match = halls.find((h) => h.inviteCode?.toUpperCase() === upper);
+      if (match) {
+        setActiveHallId(match.id);
+      }
+    } catch {
+      // Ignore
+    }
+  }, [halls]);
   const [crowdPeers, setCrowdPeers] = useState(0); // Real multiplayer only (no fake system avatars)
   const [liveFps, setLiveFps] = useState<number | null>(null);
   const [avatarConfig, setAvatarConfig] = useState<AvatarConfig>(() => {
@@ -190,7 +263,7 @@ export default function App() {
     return DEFAULT_AVATAR;
   });
   const [modal, setModal] = useState<
-    'doubt' | 'meeting-board' | 'meeting-access' | 'costudy-access' | 'stats' | 'avatar' | 'lecturer' | null
+    'doubt' | 'meeting-board' | 'meeting-access' | 'costudy-access' | 'stats' | 'avatar' | 'lecturer' | 'lobbies' | null
   >(null);
   const [navMenu, setNavMenu] = useState<'rooms' | 'tools' | 'joystick' | null>(null);
 
@@ -230,6 +303,13 @@ export default function App() {
       setAuthSession(session);
       setBackendUp(true);
       setAuthError(null);
+      if (session.user.displayName && !session.user.email.endsWith('@studyhub.local')) {
+        setAvatarConfig((prev) =>
+          prev.displayName === session.user.displayName
+            ? prev
+            : { ...prev, displayName: session.user.displayName },
+        );
+      }
 
       try {
         const remoteHalls = await fetchActiveHalls(session.accessToken);
@@ -272,6 +352,49 @@ export default function App() {
       return client;
     },
     [],
+  );
+
+  const handleCreateLobby = useCallback(
+    (payload: { name: string; subjectTag: string; maxCapacity: number; isPrivate: boolean }): HallSettings => {
+      const code = payload.isPrivate
+        ? `LBY-${Math.random().toString(36).slice(2, 7).toUpperCase()}`
+        : undefined;
+      const newLobby: HallSettings = {
+        id: `lobby-${Date.now()}`,
+        name: payload.name,
+        subjectTag: payload.subjectTag,
+        createdBy: avatarConfigRef.current.displayName || 'Study Learner',
+        assignedStudents: 1,
+        maxCapacity: payload.maxCapacity,
+        examMode: false,
+        announcement: '',
+        allowStudentGroups: true,
+        voiceEnabled: true,
+        isPrivate: payload.isPrivate,
+        inviteCode: code,
+      };
+      setHalls((prev) => [newLobby, ...prev]);
+      if (code) {
+        setUnlockedInviteCodes((prev) => (prev.includes(code) ? prev : [...prev, code]));
+      }
+      setActiveHallId(newLobby.id);
+      return newLobby;
+    },
+    [],
+  );
+
+  const handleJoinLobbyByInvite = useCallback(
+    (rawCode: string): { ok: boolean; error?: string } => {
+      const upper = rawCode.trim().toUpperCase();
+      const match = halls.find((h) => h.inviteCode?.toUpperCase() === upper);
+      if (!match) {
+        return { ok: false, error: `No lobby found for code "${upper}".` };
+      }
+      setUnlockedInviteCodes((prev) => (prev.includes(upper) ? prev : [...prev, upper]));
+      setActiveHallId(match.id);
+      return { ok: true };
+    },
+    [halls],
   );
 
   const handleGoogleSignIn = useCallback(async () => {
@@ -974,6 +1097,20 @@ export default function App() {
                     );
                   });
                 })()}
+                <button
+                  onClick={() => setModal('lobbies')}
+                  style={{
+                    border: '1px solid var(--slate)',
+                    background: 'var(--slate)',
+                    color: '#fff',
+                    borderRadius: 6,
+                    padding: '2px 8px',
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                  }}
+                >
+                  + Lobbies / Invite
+                </button>
               </div>
             </div>
           )}
@@ -1611,6 +1748,19 @@ export default function App() {
         <AvatarCustomizerModal
           config={avatarConfig}
           onChange={setAvatarConfig}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === 'lobbies' && (
+        <LobbyBrowserModal
+          halls={halls}
+          activeHallId={activeHall.id}
+          unlockedInviteCodes={unlockedInviteCodes}
+          currentUserName={avatarConfig.displayName || 'Study Learner'}
+          onEnterLobby={setActiveHallId}
+          onCreateLobby={handleCreateLobby}
+          onJoinByInvite={handleJoinLobbyByInvite}
           onClose={() => setModal(null)}
         />
       )}

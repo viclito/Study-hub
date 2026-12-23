@@ -23,6 +23,8 @@ export interface HallSettings {
   announcement: string;
   allowStudentGroups: boolean;
   voiceEnabled: boolean;
+  isPrivate?: boolean;
+  inviteCode?: string;
 }
 
 export interface ZoneMeta {
