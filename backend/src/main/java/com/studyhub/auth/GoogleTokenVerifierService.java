@@ -41,11 +41,15 @@ public class GoogleTokenVerifierService {
             );
         }
 
-        if (payload == null || !properties.google().clientId().equals(payload.get("aud"))) {
-            Object actualAud = payload == null ? "null" : payload.get("aud");
+        String expectedClientId = properties.google().clientId() == null
+                ? ""
+                : properties.google().clientId().trim();
+        String actualAud = payload == null ? null : asString(payload.get("aud"));
+        if (payload == null || actualAud == null || !expectedClientId.equals(actualAud.trim())) {
             throw new ResponseStatusException(
                     HttpStatus.UNAUTHORIZED,
-                    "Google Client ID mismatch (server expects a different audience than " + actualAud + ")"
+                    "Google Client ID mismatch on server. Update Render GOOGLE_CLIENT_ID to "
+                            + (actualAud == null ? "the Web Client ID" : actualAud)
             );
         }
         String sub = asString(payload.get("sub"));

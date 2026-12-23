@@ -189,6 +189,7 @@ export function SignInScreen({
         width: '100%',
         height: '100%',
         overflowY: 'auto',
+        overflowX: 'hidden',
         background: WARM_SCREEN_BG,
         display: 'flex',
         alignItems: 'center',
@@ -240,6 +241,8 @@ export function SignInScreen({
         {activeError && (
           <div
             style={{
+              width: '100%',
+              boxSizing: 'border-box',
               background: 'rgba(253, 242, 240, 0.96)',
               border: '1px solid rgba(196, 78, 72, 0.5)',
               color: 'var(--danger)',
@@ -248,12 +251,22 @@ export function SignInScreen({
               fontSize: 12,
               fontWeight: 600,
               display: 'flex',
-              alignItems: 'center',
+              alignItems: 'flex-start',
               justifyContent: 'space-between',
               gap: 8,
             }}
           >
-            <span>{activeError}</span>
+            <span
+              style={{
+                flex: 1,
+                minWidth: 0,
+                overflowWrap: 'anywhere',
+                wordBreak: 'break-word',
+                lineHeight: 1.4,
+              }}
+            >
+              {activeError}
+            </span>
             <button
               type="button"
               onClick={() => {
@@ -573,6 +586,7 @@ export function LobbyHubScreen({
         width: '100%',
         height: '100%',
         overflowY: 'auto',
+        overflowX: 'hidden',
         background: WARM_SCREEN_BG,
         display: 'flex',
         flexDirection: 'column',
