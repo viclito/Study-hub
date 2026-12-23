@@ -186,12 +186,151 @@ export function computeSmartPacing(
 }
 
 const QUICK_START_TIMES: { label: string; value: string }[] = [
-  { label: '5:30 AM', value: '05:30' },
+  { label: '5:00 AM', value: '05:00' },
   { label: '6:00 AM', value: '06:00' },
   { label: '7:00 AM', value: '07:00' },
   { label: '8:00 AM', value: '08:00' },
   { label: '9:00 AM', value: '09:00' },
+  { label: '10:00 AM', value: '10:00' },
 ];
+
+const HOURS_12 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+const MINUTES_60 = Array.from({ length: 60 }, (_, i) => i);
+
+function splitHhmm24(hhmm: string): { hour12: number; minute: number; period: 'AM' | 'PM' } {
+  const [hRaw, mRaw] = hhmm.split(':');
+  const h24 = Number(hRaw);
+  const m = Number(mRaw);
+  const safeH = Number.isNaN(h24) ? 6 : Math.max(0, Math.min(23, h24));
+  const safeM = Number.isNaN(m) ? 0 : Math.max(0, Math.min(59, m));
+  const period: 'AM' | 'PM' = safeH >= 12 ? 'PM' : 'AM';
+  const hour12 = safeH % 12 === 0 ? 12 : safeH % 12;
+  return { hour12, minute: safeM, period };
+}
+
+function joinHhmm24(hour12: number, minute: number, period: 'AM' | 'PM'): string {
+  let h24 = hour12 % 12;
+  if (period === 'PM') h24 += 12;
+  return `${String(h24).padStart(2, '0')}:${String(Math.max(0, Math.min(59, minute))).padStart(2, '0')}`;
+}
+
+function CustomTimePicker({
+  value,
+  onChange,
+  compact = false,
+  ariaLabel = 'Select time',
+}: {
+  value: string;
+  onChange: (hhmm: string) => void;
+  compact?: boolean;
+  ariaLabel?: string;
+}) {
+  const { hour12, minute, period } = splitHhmm24(value);
+  const selectStyle: React.CSSProperties = {
+    border: '1px solid rgba(44,48,46,0.1)',
+    borderRadius: 999,
+    padding: compact ? '6px 8px' : '9px 10px',
+    fontSize: compact ? 12.5 : 14,
+    fontWeight: 700,
+    background: '#F8F7F2',
+    color: '#1E211F',
+    outline: 'none',
+    cursor: 'pointer',
+    textAlign: 'center',
+    fontVariantNumeric: 'tabular-nums',
+  };
+
+  return (
+    <div
+      aria-label={ariaLabel}
+      style={{
+        display: 'grid',
+        gridTemplateColumns: compact ? '1fr auto 1fr auto' : '1fr auto 1fr 92px',
+        alignItems: 'center',
+        gap: compact ? 4 : 6,
+        width: '100%',
+      }}
+    >
+      <select
+        aria-label={`${ariaLabel} hour`}
+        value={hour12}
+        onChange={(e) => onChange(joinHhmm24(Number(e.target.value), minute, period))}
+        style={selectStyle}
+      >
+        {HOURS_12.map((h) => (
+          <option key={h} value={h}>
+            {String(h).padStart(2, '0')}
+          </option>
+        ))}
+      </select>
+      <span style={{ fontWeight: 800, color: '#575B54', fontSize: compact ? 12.5 : 15 }}>:</span>
+      <select
+        aria-label={`${ariaLabel} minute`}
+        value={minute}
+        onChange={(e) => onChange(joinHhmm24(hour12, Number(e.target.value), period))}
+        style={selectStyle}
+      >
+        {MINUTES_60.map((m) => (
+          <option key={m} value={m}>
+            {String(m).padStart(2, '0')}
+          </option>
+        ))}
+      </select>
+      {compact ? (
+        <button
+          type="button"
+          onClick={() => onChange(joinHhmm24(hour12, minute, period === 'AM' ? 'PM' : 'AM'))}
+          style={{
+            border: '1px solid rgba(245,170,8,0.45)',
+            borderRadius: 999,
+            padding: '6px 9px',
+            fontSize: 11.5,
+            fontWeight: 800,
+            background: 'rgba(245,170,8,0.16)',
+            color: '#9C6D00',
+            cursor: 'pointer',
+          }}
+        >
+          {period}
+        </button>
+      ) : (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: 2,
+            background: '#F0EFE9',
+            borderRadius: 999,
+            padding: 3,
+          }}
+        >
+          {(['AM', 'PM'] as const).map((p) => {
+            const active = period === p;
+            return (
+              <button
+                key={p}
+                type="button"
+                onClick={() => onChange(joinHhmm24(hour12, minute, p))}
+                style={{
+                  border: 'none',
+                  borderRadius: 999,
+                  padding: '6px 0',
+                  fontSize: 11.5,
+                  fontWeight: 800,
+                  background: active ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)' : 'transparent',
+                  color: active ? '#1E211F' : '#6B6E6B',
+                  cursor: 'pointer',
+                }}
+              >
+                {p}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 const QUICK_HOURS = [2, 4, 6, 8, 10, 12];
 
@@ -442,23 +581,12 @@ export function DailyPlanModal({
             </span>
           </div>
 
-          <input
-            type="time"
+          <CustomTimePicker
             value={startTime}
-            onChange={(e) => {
-              setStartTime(e.target.value);
+            ariaLabel="Morning start time"
+            onChange={(val) => {
+              setStartTime(val);
               if (error) setError(null);
-            }}
-            style={{
-              width: '100%',
-              border: '1.5px solid rgba(44,48,46,0.1)',
-              borderRadius: 999,
-              padding: '10px 14px',
-              fontSize: 14.5,
-              fontWeight: 700,
-              background: '#F8F7F2',
-              color: '#1E211F',
-              outline: 'none',
             }}
           />
 
@@ -611,45 +739,31 @@ export function DailyPlanModal({
             </span>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
-            <input
-              type="time"
-              value={busyStart}
-              onChange={(e) => {
-                setBusyStart(e.target.value);
-                setBusyErr(null);
-              }}
-              aria-label="Busy start time"
-              style={{
-                border: '1px solid rgba(44,48,46,0.1)',
-                borderRadius: 999,
-                padding: '7px 10px',
-                fontSize: 12.5,
-                fontWeight: 700,
-                background: '#F8F7F2',
-                color: '#1E211F',
-                outline: 'none',
-              }}
-            />
-            <input
-              type="time"
-              value={busyEnd}
-              onChange={(e) => {
-                setBusyEnd(e.target.value);
-                setBusyErr(null);
-              }}
-              aria-label="Busy end time"
-              style={{
-                border: '1px solid rgba(44,48,46,0.1)',
-                borderRadius: 999,
-                padding: '7px 10px',
-                fontSize: 12.5,
-                fontWeight: 700,
-                background: '#F8F7F2',
-                color: '#1E211F',
-                outline: 'none',
-              }}
-            />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ width: 38, fontSize: 11, fontWeight: 700, color: '#6B6E6B', flexShrink: 0 }}>From</span>
+              <CustomTimePicker
+                compact
+                ariaLabel="Busy start time"
+                value={busyStart}
+                onChange={(val) => {
+                  setBusyStart(val);
+                  setBusyErr(null);
+                }}
+              />
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ width: 38, fontSize: 11, fontWeight: 700, color: '#6B6E6B', flexShrink: 0 }}>To</span>
+              <CustomTimePicker
+                compact
+                ariaLabel="Busy end time"
+                value={busyEnd}
+                onChange={(val) => {
+                  setBusyEnd(val);
+                  setBusyErr(null);
+                }}
+              />
+            </div>
           </div>
 
           <div style={{ display: 'flex', gap: 7 }}>
