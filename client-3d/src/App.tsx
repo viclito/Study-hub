@@ -2386,33 +2386,84 @@ export default function App() {
           )}
         </div>
 
-        <button
-          onClick={() => {
-            setNavMenu(null);
-            setModal('checkin');
-          }}
-          title="Presence check-in timer"
-          className="hud-pill"
-          style={{
-            padding: '5px 10px',
-            display: 'flex',
-            alignItems: 'center',
-            pointerEvents: 'auto',
-            cursor: 'pointer',
-          }}
-        >
-          <span
-            className="mono-timer"
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+          <button
+            onClick={() => {
+              setNavMenu(null);
+              setModal('checkin');
+            }}
+            title="Presence check-in timer"
+            className="hud-pill"
             style={{
-              fontSize: 11.5,
-              fontWeight: 600,
-              color: zone === 'LOUNGE' ? 'var(--terracotta)' : 'var(--ink)',
-              whiteSpace: 'nowrap',
+              padding: '5px 10px',
+              display: 'flex',
+              alignItems: 'center',
+              pointerEvents: 'auto',
+              cursor: 'pointer',
             }}
           >
-            {formatHms(zone === 'LOUNGE' ? breakSeconds : focusSeconds)}
-          </span>
-        </button>
+            <span
+              className="mono-timer"
+              style={{
+                fontSize: 11.5,
+                fontWeight: 600,
+                color: zone === 'LOUNGE' ? 'var(--terracotta)' : 'var(--ink)',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {formatHms(zone === 'LOUNGE' ? breakSeconds : focusSeconds)}
+            </span>
+          </button>
+
+          <button
+            onClick={() => {
+              setNavMenu(null);
+              setModal('friends');
+            }}
+            title="Friends, messages & calls"
+            className="hud-pill"
+            style={{
+              padding: '6px 11px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 5,
+              pointerEvents: 'auto',
+              cursor: 'pointer',
+              background:
+                modal === 'friends'
+                  ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)'
+                  : undefined,
+              border:
+                socialUnreadMessages + socialPendingRequests > 0
+                  ? '1.5px solid #F5AA08'
+                  : undefined,
+            }}
+          >
+            <UserPlus size={13} color="#1E211F" />
+            <span style={{ fontSize: 11.5, fontWeight: 700, color: '#1E211F', whiteSpace: 'nowrap' }}>
+              Friends
+            </span>
+            {socialUnreadMessages + socialPendingRequests > 0 && (
+              <span
+                style={{
+                  minWidth: 16,
+                  height: 16,
+                  padding: '0 4px',
+                  borderRadius: 999,
+                  background: '#F5AA08',
+                  color: '#1E211F',
+                  fontSize: 10,
+                  fontWeight: 800,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {socialUnreadMessages + socialPendingRequests}
+              </span>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Live Staff / Lecturer Announcement Banner */}
