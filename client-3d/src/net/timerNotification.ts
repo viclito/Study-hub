@@ -126,6 +126,13 @@ interface StudyTimerNotificationNative {
   stopAlarmSound(): Promise<void>;
   getVolumeStatus(): Promise<Partial<VolumeStatus>>;
   openVolumePanel(options: { alertMode: CheckInAlertMode }): Promise<void>;
+  showSocialAlert(options: {
+    title: string;
+    body: string;
+    urgent?: boolean;
+    isCall?: boolean;
+  }): Promise<void>;
+  cancelSocialCall(): Promise<void>;
   consumeBackgroundCheckInState(): Promise<{
     lastConfirmedAt?: number;
     markedAwayAt?: number;
@@ -360,8 +367,11 @@ export function showLobbyAlertNotification(
   body: string,
   urgent = false,
   onClick?: () => void,
+  isCall = false,
 ): void {
-  playWavAlert(urgent ? 'classic_bell' : 'gentle_chime', false, urgent ? 4500 : 2500);
+  if (!isCall) {
+    playWavAlert(urgent ? 'classic_bell' : 'gentle_chime', false, urgent ? 4500 : 2500);
+  }
   const desktop = getDesktopBridge();
   if (desktop) {
     desktop
@@ -369,17 +379,14 @@ export function showLobbyAlertNotification(
         title,
         body,
         silent: true,
-        urgency: urgent ? 'critical' : 'normal',
+        urgency: urgent || isCall ? 'critical' : 'normal',
       })
       .catch(() => {});
     return;
   }
   if (Capacitor.isNativePlatform()) {
     nativeTimer
-      .previewSound({
-        alertMode: urgent ? 'alarm' : 'sound',
-        soundId: urgent ? 'classic_bell' : 'gentle_chime',
-      })
+      .showSocialAlert({ title, body, urgent, isCall })
       .catch(() => {});
     return;
   }
@@ -388,8 +395,8 @@ export function showLobbyAlertNotification(
   try {
     const n = new Notification(title, {
       body,
-      tag: urgent ? 'bervic-lecturer-call' : 'bervic-lobby-alert',
-      requireInteraction: urgent,
+      tag: isCall ? 'bervic-incoming-call' : urgent ? 'bervic-lecturer-call' : 'bervic-social-alert',
+      requireInteraction: urgent || isCall,
     });
     n.onclick = () => {
       window.focus();
@@ -399,4 +406,9 @@ export function showLobbyAlertNotification(
   } catch {
     // Ignore blocked notification errors
   }
+}
+
+export function cancelIncomingCallNotification(): void {
+  if (!Capacitor.isNativePlatform()) return;
+  nativeTimer.cancelSocialCall().catch(() => {});
 }

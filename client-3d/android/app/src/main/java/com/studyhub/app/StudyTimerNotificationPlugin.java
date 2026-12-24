@@ -25,7 +25,10 @@ public class StudyTimerNotificationPlugin extends Plugin {
 
     private static final String CHANNEL_ID = "bervic_study_timer";
     private static final String CHANNEL_NAME = "Active Study Timer";
+    private static final String SOCIAL_MSG_CHANNEL_ID = "bervic_social_messages_v1";
+    private static final String SOCIAL_CALL_CHANNEL_ID = "bervic_social_calls_v1";
     private static final int NOTIFICATION_ID = 7401;
+    private static final int SOCIAL_CALL_NOTIF_ID = 7501;
     private static final int ALARM_REQUEST_CODE = 7403;
 
     public static void scheduleAlarm(
@@ -329,6 +332,105 @@ public class StudyTimerNotificationPlugin extends Plugin {
             String busyBlocksJson = call.getString("busyBlocksJson", "[]");
             boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", true));
             EveningGoalReceiver.syncGoal(context, goalHours, focusSeconds, busyBlocksJson, enabled);
+        }
+        call.resolve();
+    }
+
+    private static void ensureSocialChannels(Context context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager manager = context.getSystemService(NotificationManager.class);
+            if (manager == null) return;
+            if (manager.getNotificationChannel(SOCIAL_MSG_CHANNEL_ID) == null) {
+                NotificationChannel msg = new NotificationChannel(
+                        SOCIAL_MSG_CHANNEL_ID,
+                        "Messages & Friend Alerts",
+                        NotificationManager.IMPORTANCE_HIGH);
+                msg.setDescription("Popup alerts for friend messages, requests, and lecturer notices");
+                msg.enableVibration(true);
+                msg.setShowBadge(true);
+                msg.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                manager.createNotificationChannel(msg);
+            }
+            if (manager.getNotificationChannel(SOCIAL_CALL_CHANNEL_ID) == null) {
+                NotificationChannel call = new NotificationChannel(
+                        SOCIAL_CALL_CHANNEL_ID,
+                        "Incoming Study Calls",
+                        NotificationManager.IMPORTANCE_HIGH);
+                call.setDescription("High-priority alerts for incoming friend calls and lecturer callouts");
+                call.enableVibration(true);
+                call.setVibrationPattern(new long[] { 0, 500, 300, 500, 300, 500 });
+                call.setShowBadge(true);
+                call.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                manager.createNotificationChannel(call);
+            }
+        }
+    }
+
+    @PluginMethod
+    public void showSocialAlert(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            call.resolve();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+            call.resolve();
+            return;
+        }
+
+        String title = call.getString("title", "bervic Study Center");
+        String body = call.getString("body", "");
+        boolean urgent = Boolean.TRUE.equals(call.getBoolean("urgent", false));
+        boolean isCall = Boolean.TRUE.equals(call.getBoolean("isCall", false));
+
+        ensureSocialChannels(context);
+
+        Intent openIntent = new Intent(context, MainActivity.class);
+        openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        int notifId = isCall ? SOCIAL_CALL_NOTIF_ID : (7600 + (int) (Math.abs(System.currentTimeMillis()) % 300));
+        PendingIntent pendingIntent = PendingIntent.getActivity(context, notifId, openIntent, flags);
+
+        String channelId = (urgent || isCall) ? SOCIAL_CALL_CHANNEL_ID : SOCIAL_MSG_CHANNEL_ID;
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(R.drawable.ic_stat_timer)
+                .setColor(0xFFF5AA08)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(urgent || isCall ? NotificationCompat.PRIORITY_MAX : NotificationCompat.PRIORITY_HIGH)
+                .setCategory(isCall ? NotificationCompat.CATEGORY_CALL : NotificationCompat.CATEGORY_MESSAGE)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setAutoCancel(!isCall)
+                .setOngoing(isCall)
+                .setContentIntent(pendingIntent);
+
+        if (isCall) {
+            builder.setFullScreenIntent(pendingIntent, true);
+        }
+
+        NotificationManager manager =
+                (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager != null) {
+            manager.notify(notifId, builder.build());
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void cancelSocialCall(PluginCall call) {
+        Context context = getContext();
+        if (context != null) {
+            NotificationManager manager =
+                    (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager != null) {
+                manager.cancel(SOCIAL_CALL_NOTIF_ID);
+            }
         }
         call.resolve();
     }

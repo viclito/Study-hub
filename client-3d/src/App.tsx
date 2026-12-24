@@ -105,6 +105,7 @@ import {
 } from './net/socialNet';
 import {
   cancelCheckInAlarm,
+  cancelIncomingCallNotification,
   cancelMorningStudyAlarm,
   CheckInAlertMode,
   CheckInSoundId,
@@ -885,12 +886,15 @@ export default function App() {
           `${call.callerName} is calling you!`,
           call.lobbyName ? `Tap to join ${call.lobbyName}` : call.message,
           true,
+          undefined,
+          true,
         );
         if (incomingCallTimeoutRef.current) window.clearTimeout(incomingCallTimeoutRef.current);
         incomingCallTimeoutRef.current = window.setTimeout(() => {
           setIncomingCall((cur) => {
             if (cur?.callId === call.callId) {
               stopNativeAlarmSound();
+              cancelIncomingCallNotification();
               return null;
             }
             return cur;
@@ -904,6 +908,7 @@ export default function App() {
           setIncomingCall((cur) => {
             if (cur?.callId === resp.callId) {
               stopNativeAlarmSound();
+              cancelIncomingCallNotification();
               return null;
             }
             return cur;
@@ -975,6 +980,7 @@ export default function App() {
   const handleAnswerIncomingCall = useCallback(() => {
     if (!incomingCall) return;
     stopNativeAlarmSound();
+    cancelIncomingCallNotification();
     if (incomingCallTimeoutRef.current) {
       window.clearTimeout(incomingCallTimeoutRef.current);
       incomingCallTimeoutRef.current = null;
@@ -1004,6 +1010,7 @@ export default function App() {
   const handleDeclineIncomingCall = useCallback(() => {
     if (!incomingCall) return;
     stopNativeAlarmSound();
+    cancelIncomingCallNotification();
     if (incomingCallTimeoutRef.current) {
       window.clearTimeout(incomingCallTimeoutRef.current);
       incomingCallTimeoutRef.current = null;
