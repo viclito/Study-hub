@@ -29,7 +29,7 @@ export interface LivePeerState {
 export interface LobbyAlertEvent {
   id: string;
   hallId: string;
-  type: 'ANNOUNCEMENT' | 'CALL_STUDENT';
+  type: 'ANNOUNCEMENT' | 'CALL_STUDENT' | 'SPEAK_REQUEST' | 'SPEAK_ACCEPTED' | 'SPEAK_DECLINED';
   senderId: string;
   senderName: string;
   targetUserId?: string | null;
@@ -517,6 +517,50 @@ export function publishLobbyCallStudent(
       targetUserId: payload.targetUserId,
       targetName: payload.targetName,
       message: payload.message?.trim() || 'Please come to the lobby and speak.',
+    }),
+  });
+  return true;
+}
+
+export function publishLobbySpeakRequest(
+  client: Client | null,
+  hallId: string,
+  payload: {
+    senderName: string;
+    targetUserId?: string;
+    message?: string;
+  },
+): boolean {
+  if (!client || !client.connected || !hallId) return false;
+  client.publish({
+    destination: `/app/lobby.${hallId}.speak-request`,
+    body: JSON.stringify({
+      senderName: payload.senderName,
+      targetUserId: payload.targetUserId,
+      message: payload.message?.trim() || 'Would like to speak with you in the Lecturer Room.',
+    }),
+  });
+  return true;
+}
+
+export function publishLobbySpeakRespond(
+  client: Client | null,
+  hallId: string,
+  payload: {
+    senderName: string;
+    targetUserId: string;
+    targetName?: string;
+    accepted: boolean;
+  },
+): boolean {
+  if (!client || !client.connected || !hallId || !payload.targetUserId) return false;
+  client.publish({
+    destination: `/app/lobby.${hallId}.speak-respond`,
+    body: JSON.stringify({
+      senderName: payload.senderName,
+      targetUserId: payload.targetUserId,
+      targetName: payload.targetName,
+      accepted: payload.accepted,
     }),
   });
   return true;

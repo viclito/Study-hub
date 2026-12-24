@@ -56,6 +56,8 @@ interface StudyHubSceneProps {
   userRole?: UserRole;
   isLobbyLecturer?: boolean;
   allowLecturerRoomVisit?: boolean;
+  isLecturerPresentInRoom?: boolean;
+  onApproachLecturerDoor?: () => void;
   onLecturerDenied?: () => void;
   onPlayerMove?: (state: {
     x: number;
@@ -259,6 +261,8 @@ function PlayerRig({
   occupiedSeatIds,
   hasActiveMeeting,
   allowLecturerRoom,
+  isLecturerPresentInRoom,
+  onApproachLecturerDoor,
   onLecturerDenied,
   onPlayerMove,
   onAutoSitArrive,
@@ -278,6 +282,8 @@ function PlayerRig({
   occupiedSeatIds: Set<string>;
   hasActiveMeeting: boolean;
   allowLecturerRoom: boolean;
+  isLecturerPresentInRoom?: boolean;
+  onApproachLecturerDoor?: () => void;
   onLecturerDenied?: () => void;
   onPlayerMove?: StudyHubSceneProps['onPlayerMove'];
   onAutoSitArrive?: (seat: SeatSpot) => void;
@@ -329,6 +335,7 @@ function PlayerRig({
   const desiredVecRef = useRef(new THREE.Vector3());
   const diffVecRef = useRef(new THREE.Vector3());
   const promptedAtDoorRef = useRef(false);
+  const promptedAtLecturerDoorRef = useRef(false);
   const pendingAutoSitRef = useRef<SeatSpot | null>(null);
   const lastActivityPingRef = useRef(0);
   const [isMoving, setIsMoving] = useState(false);
@@ -530,16 +537,39 @@ function PlayerRig({
       }
     }
 
-    // Lecturer Room hard gate: students can NEVER enter Lecturer & Staff Room
-    if (
-      !allowLecturerRoom &&
-      pos.current.x >= -4.2 &&
-      pos.current.x <= 4.2 &&
-      pos.current.z <= -10.3
-    ) {
-      pos.current.z = -10.1;
-      pathRef.current = [];
-      onLecturerDenied?.();
+    // Lecturer Room doorway prompt & hard gate:
+    // Students cannot enter directly; if the lecturer is inside, prompt to request to speak when approaching!
+    if (!allowLecturerRoom) {
+      const nearLecturerDoor =
+        pos.current.x >= -2.9 &&
+        pos.current.x <= 2.9 &&
+        pos.current.z <= -8.3 &&
+        pos.current.z >= -10.8;
+
+      if (nearLecturerDoor && isLecturerPresentInRoom) {
+        if (!promptedAtLecturerDoorRef.current) {
+          promptedAtLecturerDoorRef.current = true;
+          onApproachLecturerDoor?.();
+        }
+      } else if (pos.current.z > -7.2 || Math.abs(pos.current.x) > 3.8) {
+        promptedAtLecturerDoorRef.current = false;
+      }
+
+      if (
+        pos.current.x >= -4.2 &&
+        pos.current.x <= 4.2 &&
+        pos.current.z <= -10.3
+      ) {
+        pos.current.z = -10.1;
+        pathRef.current = [];
+        if (isLecturerPresentInRoom) {
+          onApproachLecturerDoor?.();
+        } else {
+          onLecturerDenied?.();
+        }
+      }
+    } else {
+      promptedAtLecturerDoorRef.current = false;
     }
 
     // Private Meeting Room doorway gate: block & prompt BEFORE stepping through the door!
@@ -1213,6 +1243,8 @@ export function StudyHubScene(props: StudyHubSceneProps) {
         occupiedSeatIds={props.occupiedSeatIds}
         hasActiveMeeting={activeMeeting !== null || Boolean(props.isLobbyLecturer)}
         allowLecturerRoom={Boolean(props.isLobbyLecturer) || Boolean(props.allowLecturerRoomVisit)}
+        isLecturerPresentInRoom={Boolean(props.isLecturerPresentInRoom)}
+        onApproachLecturerDoor={props.onApproachLecturerDoor}
         onLecturerDenied={props.onLecturerDenied}
         onPlayerMove={props.onPlayerMove}
         onAutoSitArrive={props.onAutoSitArrive}

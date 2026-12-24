@@ -147,6 +147,120 @@ public class WorldWebSocketController {
     }
 
     /**
+     * Allows a student standing outside the Lecturer Room to ask the lobby's lecturer to speak.
+     */
+    @MessageMapping("/lobby.{hallId}.speak-request")
+    public void handleLobbySpeakRequest(
+            @DestinationVariable String hallId,
+            @Payload LobbySpeakRequestPayload payload,
+            Principal principal
+    ) {
+        UUID studentId = UUID.fromString(principal.getName());
+        UserEntity student = userRepository.findById(studentId).orElse(null);
+        if (student == null) return;
+
+        String targetLecturerId = payload.targetUserId();
+        try {
+            UUID hallUuid = UUID.fromString(hallId);
+            Optional<StudyHallEntity> maybeHall = hallRepository.findById(hallUuid);
+            if (maybeHall.isPresent() && maybeHall.get().getCreatedBy() != null) {
+                targetLecturerId = maybeHall.get().getCreatedBy().toString();
+            }
+        } catch (IllegalArgumentException ignored) {
+            // Non-UUID hall id — fall back to client-supplied lecturer id
+        }
+        if (targetLecturerId == null || targetLecturerId.isBlank()) {
+            return;
+        }
+
+        String studentName = (payload.senderName() != null && !payload.senderName().isBlank())
+                ? payload.senderName().trim()
+                : student.getDisplayName();
+        String msg = (payload.message() != null && !payload.message().isBlank())
+                ? payload.message().trim()
+                : "Would like to speak with you in the Lecturer Room.";
+
+        LobbyAlertEvent event = new LobbyAlertEvent(
+                UUID.randomUUID().toString(),
+                hallId,
+                "SPEAK_REQUEST",
+                studentId.toString(),
+                studentName,
+                targetLecturerId,
+                null,
+                msg,
+                Instant.now().toEpochMilli()
+        );
+        messaging.convertAndSend("/topic/lobby." + hallId + ".alerts", event);
+
+        try {
+            UUID lecturerUuid = UUID.fromString(targetLecturerId.trim());
+            firebasePushService.sendToUser(
+                    lecturerUuid,
+                    "SPEAK_REQUEST",
+                    studentName + " wants to speak",
+                    msg,
+                    true,
+                    Map.of("hallId", hallId, "senderId", studentId.toString(), "senderName", studentName)
+            );
+        } catch (IllegalArgumentException ignored) {
+            // Non-UUID lecturer ID
+        }
+    }
+
+    /**
+     * Allows the lobby's lecturer to accept or decline a student's request to enter the Lecturer Room.
+     */
+    @MessageMapping("/lobby.{hallId}.speak-respond")
+    public void handleLobbySpeakRespond(
+            @DestinationVariable String hallId,
+            @Payload LobbySpeakRespondPayload payload,
+            Principal principal
+    ) {
+        UUID senderId = UUID.fromString(principal.getName());
+        UserEntity lecturer = requireLobbyLecturer(senderId, hallId);
+        if (lecturer == null) return;
+        if (payload.targetUserId() == null || payload.targetUserId().isBlank()) return;
+
+        boolean accepted = Boolean.TRUE.equals(payload.accepted());
+        String lecturerName = (payload.senderName() != null && !payload.senderName().isBlank())
+                ? payload.senderName().trim()
+                : lecturer.getDisplayName();
+        String msg = accepted
+                ? "Come on in! Walking you to a seat opposite the lecturer."
+                : "Lecturer is busy right now. Please try again shortly.";
+
+        LobbyAlertEvent event = new LobbyAlertEvent(
+                UUID.randomUUID().toString(),
+                hallId,
+                accepted ? "SPEAK_ACCEPTED" : "SPEAK_DECLINED",
+                senderId.toString(),
+                lecturerName,
+                payload.targetUserId().trim(),
+                payload.targetName(),
+                msg,
+                Instant.now().toEpochMilli()
+        );
+        messaging.convertAndSend("/topic/lobby." + hallId + ".alerts", event);
+
+        try {
+            UUID studentUuid = UUID.fromString(payload.targetUserId().trim());
+            firebasePushService.sendToUser(
+                    studentUuid,
+                    accepted ? "SPEAK_ACCEPTED" : "SPEAK_DECLINED",
+                    accepted
+                            ? "Lecturer " + lecturerName + " accepted your request"
+                            : "Lecturer " + lecturerName + " declined for now",
+                    msg,
+                    accepted,
+                    Map.of("hallId", hallId, "senderName", lecturerName)
+            );
+        } catch (IllegalArgumentException ignored) {
+            // Non-UUID student ID
+        }
+    }
+
+    /**
      * Persists and fans out real-time whiteboard strokes for doubt booths or meeting rooms.
      */
     @MessageMapping("/whiteboard.{roomKey}")
@@ -212,6 +326,19 @@ public class WorldWebSocketController {
             String targetUserId,
             String targetName,
             String message
+    ) {}
+
+    public record LobbySpeakRequestPayload(
+            String senderName,
+            String targetUserId,
+            String message
+    ) {}
+
+    public record LobbySpeakRespondPayload(
+            String senderName,
+            String targetUserId,
+            String targetName,
+            Boolean accepted
     ) {}
 
     public record LobbyAlertEvent(

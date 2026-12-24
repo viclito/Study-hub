@@ -73,6 +73,8 @@ import {
   publishAvatarMove,
   publishLobbyCallStudent,
   publishLobbyNotify,
+  publishLobbySpeakRequest,
+  publishLobbySpeakRespond,
   recordLobbyJoinApi,
   registerWithPassword,
   saveAvatarApi,
@@ -561,6 +563,10 @@ export default function App() {
   const [livePeers, setLivePeers] = useState<LivePeerState[]>([]);
   const [activeLobbyAlert, setActiveLobbyAlert] = useState<LobbyAlertEvent | null>(null);
   const [invitedToLecturerRoom, setInvitedToLecturerRoom] = useState(false);
+  const [showLecturerPrompt, setShowLecturerPrompt] = useState(false);
+  const [lecturerPromptNote, setLecturerPromptNote] = useState('');
+  const [speakRequestPending, setSpeakRequestPending] = useState(false);
+  const occupiedSeatIdsRef = useRef<Set<string>>(new Set());
   const activeHallIdRef = useRef<string>(activeHallId);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -793,6 +799,53 @@ export default function App() {
 
   const isActiveHallLecturer = role === 'STAFF' && isHallOwnedByMe(activeHall);
 
+  const lecturerInRoomPeer = useMemo(() => {
+    if (isActiveHallLecturer) return null;
+    const ownerId = (activeHall.createdBy ?? '').trim();
+    const ownerLower = ownerId.toLowerCase();
+    return (
+      livePeers.find((p) => {
+        if (p.zone !== 'LECTURER_ROOM') return false;
+        if (p.hallId && p.hallId !== activeHall.id) return false;
+        const isOwnerMatch =
+          Boolean(ownerId) &&
+          (p.userId === ownerId || p.displayName.trim().toLowerCase() === ownerLower);
+        const isAtLecturerDesk = p.seatId === 'lecturer-desk-1';
+        return isOwnerMatch || isAtLecturerDesk;
+      }) ?? null
+    );
+  }, [isActiveHallLecturer, activeHall.createdBy, activeHall.id, livePeers]);
+
+  const enterLecturerRoomAndSit = useCallback(
+    (toastMessage?: string) => {
+      setSeatedSpot(null);
+      setInvitedToLecturerRoom(true);
+      setShowLecturerPrompt(false);
+      setSpeakRequestPending(false);
+      const guestChairs = SEATS.filter(
+        (s) => s.zone === 'LECTURER_ROOM' && s.seatId.startsWith('lecturer-guest-'),
+      );
+      const openGuest =
+        guestChairs.find((s) => !occupiedSeatIdsRef.current.has(s.seatId)) ?? guestChairs[0];
+      if (openGuest) {
+        setWalkGoal({
+          x: openGuest.position[0],
+          z: openGuest.position[2],
+          token: Date.now(),
+          autoSitSeat: openGuest,
+        });
+        showToast(
+          toastMessage ?? 'Walking to Lecturer Room — taking your seat opposite the lecturer!',
+        );
+      } else {
+        const [x, zp] = ZONE_META.LECTURER_ROOM.spawn;
+        setWalkGoal({ x, z: zp, token: Date.now() });
+        showToast(toastMessage ?? 'Walking to Lecturer Room — ready to speak!');
+      }
+    },
+    [showToast],
+  );
+
   // Strict guard: a Lecturer inside a lobby they didn't create gets returned to Lobby Hub
   useEffect(() => {
     if (enteredLobby && authSession && role === 'STAFF' && activeHall && !isHallOwnedByMe(activeHall)) {
@@ -836,9 +889,58 @@ export default function App() {
             true,
           );
         }
+        return;
+      }
+
+      if (event.type === 'SPEAK_REQUEST') {
+        const targetIdMatch = Boolean(event.targetUserId && event.targetUserId === myId);
+        if (isActiveHallLecturer || targetIdMatch) {
+          setActiveLobbyAlert(event);
+          showLobbyAlertNotification(
+            `${event.senderName} wants to speak`,
+            event.message,
+            true,
+          );
+        }
+        return;
+      }
+
+      if (event.type === 'SPEAK_ACCEPTED') {
+        if (event.targetUserId && event.targetUserId === myId) {
+          setActiveLobbyAlert(null);
+          showLobbyAlertNotification(
+            `Lecturer ${event.senderName} accepted your request`,
+            event.message,
+            true,
+          );
+          enterLecturerRoomAndSit(
+            `Lecturer ${event.senderName} accepted — taking your seat opposite the lecturer!`,
+          );
+        }
+        return;
+      }
+
+      if (event.type === 'SPEAK_DECLINED') {
+        if (event.targetUserId && event.targetUserId === myId) {
+          setSpeakRequestPending(false);
+          setActiveLobbyAlert(event);
+          showLobbyAlertNotification(
+            `Lecturer ${event.senderName} is busy right now`,
+            event.message,
+            false,
+          );
+        }
       }
     });
-  }, [stompStatus, activeHall.id, activeHall.name, authSession?.user.id, authSession?.user.displayName]);
+  }, [
+    stompStatus,
+    activeHall.id,
+    activeHall.name,
+    authSession?.user.id,
+    authSession?.user.displayName,
+    isActiveHallLecturer,
+    enterLecturerRoomAndSit,
+  ]);
 
   // Record student membership in PostgreSQL whenever they enter or switch room inside a backend lobby
   useEffect(() => {
@@ -1695,6 +1797,10 @@ export default function App() {
     return set;
   }, [crowdPeers, livePeers, roomGroups]);
 
+  useEffect(() => {
+    occupiedSeatIdsRef.current = occupiedSeatIds;
+  }, [occupiedSeatIds]);
+
   const sitAt = useCallback((seat: SeatSpot) => {
     // Exclusive seating guard: never allow two learners to share one occupied seat!
     if (occupiedSeatIds.has(seat.seatId) && seatedSpot?.seatId !== seat.seatId) {
@@ -2279,6 +2385,15 @@ export default function App() {
         userRole={role}
         isLobbyLecturer={isActiveHallLecturer}
         allowLecturerRoomVisit={invitedToLecturerRoom}
+        isLecturerPresentInRoom={Boolean(lecturerInRoomPeer)}
+        onApproachLecturerDoor={() => {
+          if (isActiveHallLecturer || invitedToLecturerRoom) return;
+          if (speakRequestPending) {
+            showToast('Waiting for lecturer to accept your request...');
+            return;
+          }
+          setShowLecturerPrompt(true);
+        }}
         onLecturerDenied={() => showToast('Lecturers only — only this lobby’s lecturer can enter.')}
         onPlayerMove={handlePlayerMove}
         onAutoSitArrive={sitAt}
@@ -3464,7 +3579,7 @@ export default function App() {
         />
       )}
 
-      {/* Real-time Lobby Notification or Lecturer Call-to-Speak Banner */}
+      {/* Real-time Lobby Notification, Lecturer Call-to-Speak & Student Speak Request Banner */}
       {activeLobbyAlert && (
         <div
           style={{
@@ -3475,11 +3590,13 @@ export default function App() {
             zIndex: 80,
             width: 'min(420px, 92vw)',
             background:
-              activeLobbyAlert.type === 'CALL_STUDENT'
+              activeLobbyAlert.type === 'CALL_STUDENT' ||
+              activeLobbyAlert.type === 'SPEAK_REQUEST'
                 ? 'radial-gradient(120% 100% at 0% 0%, #fff3cc 0%, #ffffff 70%)'
                 : '#ffffff',
             border:
-              activeLobbyAlert.type === 'CALL_STUDENT'
+              activeLobbyAlert.type === 'CALL_STUDENT' ||
+              activeLobbyAlert.type === 'SPEAK_REQUEST'
                 ? '2px solid #F5AA08'
                 : '1.5px solid rgba(93, 138, 102, 0.45)',
             borderRadius: 20,
@@ -3497,7 +3614,8 @@ export default function App() {
                 height: 34,
                 borderRadius: 11,
                 background:
-                  activeLobbyAlert.type === 'CALL_STUDENT'
+                  activeLobbyAlert.type === 'CALL_STUDENT' ||
+                  activeLobbyAlert.type === 'SPEAK_REQUEST'
                     ? 'rgba(245, 170, 8, 0.2)'
                     : 'rgba(93, 138, 102, 0.14)',
                 display: 'flex',
@@ -3508,14 +3626,23 @@ export default function App() {
             >
               <GraduationCap
                 size={18}
-                color={activeLobbyAlert.type === 'CALL_STUDENT' ? '#B87C00' : '#4E7C57'}
+                color={
+                  activeLobbyAlert.type === 'CALL_STUDENT' ||
+                  activeLobbyAlert.type === 'SPEAK_REQUEST'
+                    ? '#B87C00'
+                    : '#4E7C57'
+                }
               />
             </div>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 13, fontWeight: 800, color: '#1E211F' }}>
                 {activeLobbyAlert.type === 'CALL_STUDENT'
                   ? `Lecturer ${activeLobbyAlert.senderName} is calling you`
-                  : `${activeHall.name} · ${activeLobbyAlert.senderName}`}
+                  : activeLobbyAlert.type === 'SPEAK_REQUEST'
+                    ? `${activeLobbyAlert.senderName} wants to speak with you`
+                    : activeLobbyAlert.type === 'SPEAK_DECLINED'
+                      ? `Lecturer ${activeLobbyAlert.senderName} is busy right now`
+                      : `${activeHall.name} · ${activeLobbyAlert.senderName}`}
               </div>
               <div style={{ fontSize: 12.5, fontWeight: 600, color: '#4F524C', marginTop: 2 }}>
                 {activeLobbyAlert.message}
@@ -3544,26 +3671,7 @@ export default function App() {
             <button
               onClick={() => {
                 setActiveLobbyAlert(null);
-                setSeatedSpot(null);
-                setInvitedToLecturerRoom(true);
-                const guestChairs = SEATS.filter(
-                  (s) => s.zone === 'LECTURER_ROOM' && s.seatId.startsWith('lecturer-guest-'),
-                );
-                const openGuest =
-                  guestChairs.find((s) => !occupiedSeatIds.has(s.seatId)) ?? guestChairs[0];
-                if (openGuest) {
-                  setWalkGoal({
-                    x: openGuest.position[0],
-                    z: openGuest.position[2],
-                    token: Date.now(),
-                    autoSitSeat: openGuest,
-                  });
-                  showToast('Walking to Lecturer Room — taking your seat opposite the lecturer!');
-                } else {
-                  const [x, zp] = ZONE_META.LECTURER_ROOM.spawn;
-                  setWalkGoal({ x, z: zp, token: Date.now() });
-                  showToast('Walking to Lecturer Room — ready to speak!');
-                }
+                enterLecturerRoomAndSit();
               }}
               style={{
                 border: 'none',
@@ -3580,6 +3688,240 @@ export default function App() {
               Go to Lecturer Room & Sit
             </button>
           )}
+          {activeLobbyAlert.type === 'SPEAK_REQUEST' && (
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                onClick={() => {
+                  const req = activeLobbyAlert;
+                  setActiveLobbyAlert(null);
+                  const sent = publishLobbySpeakRespond(stompClientRef.current, activeHall.id, {
+                    senderName: avatarConfig.displayName || authSession?.user.displayName || 'Lecturer',
+                    targetUserId: req.senderId,
+                    targetName: req.senderName,
+                    accepted: false,
+                  });
+                  if (!sent) showToast('Connect online to respond');
+                }}
+                style={{
+                  flex: 1,
+                  border: '1px solid rgba(44,48,46,0.14)',
+                  borderRadius: 999,
+                  padding: '9px 12px',
+                  fontSize: 12.5,
+                  fontWeight: 800,
+                  background: '#F7F6F1',
+                  color: '#3F4441',
+                  cursor: 'pointer',
+                }}
+              >
+                Decline
+              </button>
+              <button
+                onClick={() => {
+                  const req = activeLobbyAlert;
+                  setActiveLobbyAlert(null);
+                  const sent = publishLobbySpeakRespond(stompClientRef.current, activeHall.id, {
+                    senderName: avatarConfig.displayName || authSession?.user.displayName || 'Lecturer',
+                    targetUserId: req.senderId,
+                    targetName: req.senderName,
+                    accepted: true,
+                  });
+                  if (sent) {
+                    showToast(`Let ${req.senderName} into the Lecturer Room!`);
+                  } else {
+                    showToast('Connect online to respond');
+                  }
+                }}
+                style={{
+                  flex: 1.4,
+                  border: 'none',
+                  borderRadius: 999,
+                  padding: '9px 14px',
+                  fontSize: 12.5,
+                  fontWeight: 800,
+                  background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+                  color: '#1E211F',
+                  cursor: 'pointer',
+                  boxShadow: '0 4px 12px rgba(245, 170, 8, 0.28)',
+                }}
+              >
+                Accept & Let In
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Waiting pill for student after sending speak request */}
+      {speakRequestPending && !activeLobbyAlert && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 'calc(60px + env(safe-area-inset-top, 0px))',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 75,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            background: '#ffffff',
+            border: '1.5px solid #F5AA08',
+            borderRadius: 999,
+            padding: '7px 12px 7px 14px',
+            boxShadow: '0 8px 22px rgba(30, 33, 31, 0.16)',
+            fontSize: 12.5,
+            fontWeight: 700,
+            color: '#1E211F',
+          }}
+        >
+          <GraduationCap size={15} color="#B87C00" />
+          <span>Waiting for lecturer to accept...</span>
+          <button
+            onClick={() => setSpeakRequestPending(false)}
+            aria-label="Cancel waiting"
+            style={{
+              border: 'none',
+              background: 'rgba(44,48,46,0.08)',
+              color: '#3F4441',
+              borderRadius: '50%',
+              width: 22,
+              height: 22,
+              fontSize: 13,
+              fontWeight: 700,
+              cursor: 'pointer',
+              lineHeight: '22px',
+              padding: 0,
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {/* Student doorway prompt when lecturer is inside the Lecturer Room */}
+      {showLecturerPrompt && !isActiveHallLecturer && !invitedToLecturerRoom && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 90,
+            background: 'rgba(30, 33, 31, 0.28)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              width: 'min(360px, 92vw)',
+              background: 'linear-gradient(180deg, #FDFBF5 0%, #F5F2E9 100%)',
+              border: '1.5px solid rgba(245, 170, 8, 0.55)',
+              borderRadius: 24,
+              padding: '20px 18px 18px',
+              boxShadow: '0 20px 48px rgba(30, 33, 31, 0.26)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 14,
+                  background: 'rgba(245, 170, 8, 0.18)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <GraduationCap size={21} color="#B87C00" />
+              </div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 15, fontWeight: 800, color: '#1E211F' }}>
+                  Do you want to speak to the lecturer?
+                </div>
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: '#5A5D57', marginTop: 2 }}>
+                  {lecturerInRoomPeer
+                    ? `${lecturerInRoomPeer.displayName} is inside the Lecturer Room.`
+                    : 'Your lobby lecturer is inside the room.'}
+                </div>
+              </div>
+            </div>
+
+            <input
+              value={lecturerPromptNote}
+              onChange={(e) => setLecturerPromptNote(e.target.value)}
+              placeholder="Short note (optional)"
+              maxLength={120}
+              style={{
+                border: '1px solid rgba(44,48,46,0.12)',
+                borderRadius: 999,
+                padding: '10px 14px',
+                fontSize: 13,
+                background: '#ffffff',
+                color: '#1E211F',
+                outline: 'none',
+              }}
+            />
+
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                onClick={() => {
+                  setShowLecturerPrompt(false);
+                  setLecturerPromptNote('');
+                }}
+                style={{
+                  flex: 1,
+                  border: '1px solid rgba(44,48,46,0.14)',
+                  borderRadius: 999,
+                  padding: '10px 14px',
+                  fontSize: 13,
+                  fontWeight: 800,
+                  background: '#ffffff',
+                  color: '#3F4441',
+                  cursor: 'pointer',
+                }}
+              >
+                No
+              </button>
+              <button
+                onClick={() => {
+                  const targetLecturerId = lecturerInRoomPeer?.userId || activeHall.createdBy;
+                  const sent = publishLobbySpeakRequest(stompClientRef.current, activeHall.id, {
+                    senderName: avatarConfig.displayName || authSession?.user.displayName || 'Student',
+                    targetUserId: targetLecturerId,
+                    message: lecturerPromptNote.trim() || undefined,
+                  });
+                  setShowLecturerPrompt(false);
+                  setLecturerPromptNote('');
+                  if (sent) {
+                    setSpeakRequestPending(true);
+                    showToast('Request sent to lecturer — waiting for approval...');
+                  } else {
+                    showToast('Connect online to notify the lecturer');
+                  }
+                }}
+                style={{
+                  flex: 1.4,
+                  border: 'none',
+                  borderRadius: 999,
+                  padding: '10px 14px',
+                  fontSize: 13,
+                  fontWeight: 800,
+                  background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+                  color: '#1E211F',
+                  cursor: 'pointer',
+                  boxShadow: '0 4px 12px rgba(245, 170, 8, 0.28)',
+                }}
+              >
+                Yes, Ask to Speak
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
