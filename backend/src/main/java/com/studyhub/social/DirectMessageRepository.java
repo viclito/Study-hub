@@ -36,4 +36,8 @@ public interface DirectMessageRepository extends JpaRepository<DirectMessageEnti
             @Param("receiverId") UUID receiverId,
             @Param("now") Instant now
     );
+
+    @Modifying
+    @Query("DELETE FROM DirectMessageEntity m WHERE m.createdAt < :cutoff")
+    int deleteOlderThan(@Param("cutoff") Instant cutoff);
 }
