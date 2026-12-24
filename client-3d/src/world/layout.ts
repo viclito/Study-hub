@@ -54,8 +54,10 @@ const LOCAL_SEATS_BY_MODEL: Record<string, LocalSeatDef[]> = {
 
 // Spacious 55m × 32m floorplan (X: -27..+28, Z: -16..+16) with wide airy aisles
 export const FURNITURE: FurniturePlacement[] = [
-  // Lecturer & Staff Room (X: -4..+4, Z: -16..-10.5) — raised glass faculty cabin overlooking campus
-  { model: 'reception_desk', pos: [0, 0, -13.8], rotY: Math.PI, seatPrefix: 'lecturer-desk-1', seatZone: 'LECTURER_ROOM' },
+  // Lecturer & Staff Room (X: -4..+4, Z: -16..-10.5) — desk faces students (+Z), monitor faces lecturer (-Z)
+  { model: 'reception_desk', pos: [0, 0, -13.8], rotY: 0 },
+  // Physical lecturer chair directly behind the desk facing south toward the 3 visitor chairs & campus
+  { model: 'co_study_chair', pos: [0, 0, -14.48], rotY: 0, seatPrefix: 'lecturer-desk-1', seatZone: 'LECTURER_ROOM' },
   // 3 visitor/student chairs positioned directly opposite the lecturer's desk for called students
   { model: 'co_study_chair', pos: [-1.15, 0, -12.1], rotY: Math.atan2(1.15, -1.7), seatPrefix: 'lecturer-guest-1', seatZone: 'LECTURER_ROOM' },
   { model: 'co_study_chair', pos: [0.0, 0, -12.1], rotY: Math.PI, seatPrefix: 'lecturer-guest-2', seatZone: 'LECTURER_ROOM' },
