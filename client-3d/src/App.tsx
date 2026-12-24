@@ -2421,12 +2421,17 @@ export default function App() {
               setModal('friends');
             }}
             title="Friends, messages & calls"
+            aria-label="Friends"
             className="hud-pill"
             style={{
-              padding: '6px 11px',
+              position: 'relative',
+              width: 38,
+              height: 38,
+              padding: 0,
+              borderRadius: '50%',
               display: 'flex',
               alignItems: 'center',
-              gap: 5,
+              justifyContent: 'center',
               pointerEvents: 'auto',
               cursor: 'pointer',
               background:
@@ -2435,28 +2440,34 @@ export default function App() {
                   : undefined,
               border:
                 socialUnreadMessages + socialPendingRequests > 0
-                  ? '1.5px solid #F5AA08'
+                  ? '1.5px solid #4E9A57'
+                  : undefined,
+              boxShadow:
+                socialUnreadMessages + socialPendingRequests > 0
+                  ? '0 0 0 3px rgba(78, 154, 87, 0.22)'
                   : undefined,
             }}
           >
-            <UserPlus size={13} color="#1E211F" />
-            <span style={{ fontSize: 11.5, fontWeight: 700, color: '#1E211F', whiteSpace: 'nowrap' }}>
-              Friends
-            </span>
+            <Users size={17} color="#1E211F" />
             {socialUnreadMessages + socialPendingRequests > 0 && (
               <span
                 style={{
-                  minWidth: 16,
-                  height: 16,
-                  padding: '0 4px',
+                  position: 'absolute',
+                  top: -2,
+                  right: -2,
+                  minWidth: 14,
+                  height: 14,
+                  padding: '0 3px',
                   borderRadius: 999,
-                  background: '#F5AA08',
-                  color: '#1E211F',
-                  fontSize: 10,
+                  background: '#4E9A57',
+                  border: '2px solid #fff',
+                  color: '#fff',
+                  fontSize: 9,
                   fontWeight: 800,
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
+                  boxShadow: '0 2px 6px rgba(78, 154, 87, 0.45)',
                 }}
               >
                 {socialUnreadMessages + socialPendingRequests}
