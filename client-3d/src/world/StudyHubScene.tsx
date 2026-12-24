@@ -704,19 +704,19 @@ function PlayerRig({
             seated={seatedSpot !== null}
           />
         </Suspense>
-        <Html position={[0, seatedSpot ? 1.56 : 1.98, 0]} center distanceFactor={20} zIndexRange={[6, 0]}>
+        <Html position={[0, seatedSpot ? 1.62 : 2.12, 0]} center zIndexRange={[15, 0]}>
           <div
             style={{
-              background: 'rgba(255, 252, 244, 0.94)',
+              background: 'rgba(255, 252, 244, 0.96)',
               border: '1.5px solid #F5AA08',
               color: '#1E211F',
               borderRadius: 999,
-              padding: '2px 8px',
-              fontSize: 10,
+              padding: '2px 9px',
+              fontSize: 11,
               fontWeight: 800,
               whiteSpace: 'nowrap',
               pointerEvents: 'none',
-              boxShadow: '0 2px 8px rgba(30,33,31,0.14)',
+              boxShadow: '0 3px 10px rgba(30,33,31,0.18)',
             }}
           >
             {getFirstName(avatarConfig.displayName)}
@@ -1157,18 +1157,19 @@ export function StudyHubScene(props: StudyHubSceneProps) {
                 isRemote
                 castShadow={false}
               />
-              <Html position={[0, peer.state === 'SIT' ? 1.56 : 1.98, 0]} center distanceFactor={20} zIndexRange={[5, 0]}>
+              <Html position={[0, peer.state === 'SIT' ? 1.62 : 2.12, 0]} center zIndexRange={[15, 0]}>
                 <div
                   style={{
-                    background: 'rgba(59, 110, 140, 0.92)',
+                    background: 'rgba(59, 110, 140, 0.95)',
                     color: '#fff',
+                    border: '1.5px solid rgba(255,255,255,0.75)',
                     borderRadius: 999,
-                    padding: '2px 8px',
-                    fontSize: 10,
-                    fontWeight: 700,
+                    padding: '2px 9px',
+                    fontSize: 11,
+                    fontWeight: 800,
                     whiteSpace: 'nowrap',
                     pointerEvents: 'none',
-                    boxShadow: '0 2px 8px rgba(30,33,31,0.16)',
+                    boxShadow: '0 3px 10px rgba(30,33,31,0.2)',
                   }}
                 >
                   {getFirstName(peer.displayName)}
