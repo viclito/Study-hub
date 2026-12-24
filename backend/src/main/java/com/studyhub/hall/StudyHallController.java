@@ -91,4 +91,23 @@ public class StudyHallController {
     ) {
         return hallService.archiveHall(principal.userId(), id);
     }
+
+    public record JoinHallRequest(String zone) {}
+
+    @PostMapping("/{id}/join")
+    public void recordJoin(
+            @AuthenticationPrincipal AuthenticatedUser principal,
+            @PathVariable UUID id,
+            @RequestBody(required = false) JoinHallRequest req
+    ) {
+        hallService.recordMemberJoin(principal.userId(), id, req == null ? "LOBBY" : req.zone());
+    }
+
+    @GetMapping("/{id}/members")
+    public List<StudyHallService.LobbyMemberDto> listMembers(
+            @AuthenticationPrincipal AuthenticatedUser principal,
+            @PathVariable UUID id
+    ) {
+        return hallService.listMembersForOwner(principal.userId(), id);
+    }
 }

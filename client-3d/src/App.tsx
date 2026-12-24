@@ -73,6 +73,7 @@ import {
   publishAvatarMove,
   publishLobbyCallStudent,
   publishLobbyNotify,
+  recordLobbyJoinApi,
   registerWithPassword,
   saveAvatarApi,
   subscribeLobbyAlerts,
@@ -837,6 +838,13 @@ export default function App() {
       }
     });
   }, [stompStatus, activeHall.id, activeHall.name, authSession?.user.id, authSession?.user.displayName]);
+
+  // Record student membership in PostgreSQL whenever they enter or switch room inside a backend lobby
+  useEffect(() => {
+    if (!enteredLobby || !authSession?.accessToken || authSession.user.email.endsWith('@studyhub.local')) return;
+    if (!activeHall.id || !/^[0-9a-f-]{36}$/i.test(activeHall.id)) return;
+    recordLobbyJoinApi(authSession.accessToken, activeHall.id, zone);
+  }, [enteredLobby, authSession?.accessToken, authSession?.user.email, activeHall.id, zone]);
 
   // Fetch initial friend request & unread DM counts once signed in + register Android FCM push token
   useEffect(() => {
@@ -3411,6 +3419,7 @@ export default function App() {
       {modal === 'lecturer' && isActiveHallLecturer && (
         <LecturerControlModal
           role={role}
+          accessToken={authSession?.accessToken ?? ''}
           currentUserId={authSession?.user.id ?? ''}
           currentUserName={avatarConfig.displayName || authSession?.user.displayName || ''}
           halls={halls}

@@ -3,6 +3,7 @@ package com.studyhub.hall;
 import com.studyhub.auth.UserEntity;
 import com.studyhub.auth.UserRepository;
 import com.studyhub.auth.UserRole;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -19,18 +20,30 @@ public class StudyHallService {
     public static final int MAX_CAPACITY = 500;
 
     private final StudyHallRepository hallRepository;
+    private final LobbyMemberRepository memberRepository;
     private final UserRepository userRepository;
     private final SimpMessagingTemplate messagingTemplate;
 
     public StudyHallService(
             StudyHallRepository hallRepository,
+            LobbyMemberRepository memberRepository,
             UserRepository userRepository,
             SimpMessagingTemplate messagingTemplate
     ) {
         this.hallRepository = hallRepository;
+        this.memberRepository = memberRepository;
         this.userRepository = userRepository;
         this.messagingTemplate = messagingTemplate;
     }
+
+    public record LobbyMemberDto(
+            UUID userId,
+            String displayName,
+            String email,
+            String lastZone,
+            long firstJoinedAt,
+            long lastSeenAt
+    ) {}
 
     public record HallDto(
             UUID id,
@@ -173,6 +186,54 @@ public class StudyHallService {
         HallDto dto = HallDto.from(hallRepository.save(hall));
         messagingTemplate.convertAndSend("/topic/halls", dto);
         return dto;
+    }
+
+    @Transactional
+    public void recordMemberJoin(UUID userId, UUID hallId, String zone) {
+        StudyHallEntity hall = hallRepository.findById(hallId).orElse(null);
+        if (hall == null || !"ACTIVE".equals(hall.getStatus())) return;
+        UserEntity user = userRepository.findById(userId).orElse(null);
+        if (user == null || (user.getEmail() != null && user.getEmail().endsWith("@studyhub.local"))) return;
+        String cleanZone = (zone == null || zone.isBlank()) ? "LOBBY" : zone.trim();
+        LobbyMemberEntity.Key key = new LobbyMemberEntity.Key(hallId, userId);
+        LobbyMemberEntity member = memberRepository.findById(key)
+                .map(existing -> {
+                    existing.setDisplayName(user.getDisplayName());
+                    existing.setLastZone(cleanZone);
+                    existing.setLastSeenAt(Instant.now());
+                    return existing;
+                })
+                .orElseGet(() -> new LobbyMemberEntity(hallId, userId, user.getDisplayName(), cleanZone));
+        memberRepository.save(member);
+    }
+
+    public List<LobbyMemberDto> listMembersForOwner(UUID actorId, UUID hallId) {
+        requireStaff(actorId);
+        StudyHallEntity hall = hallRepository.findById(hallId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Hall not found"));
+        requireOwner(actorId, hall);
+        return memberRepository.findByHallIdOrderByLastSeenAtDesc(hallId)
+                .stream()
+                .filter(m -> !m.getUserId().equals(actorId))
+                .map(m -> {
+                    UserEntity u = userRepository.findById(m.getUserId()).orElse(null);
+                    String maskedEmail = "";
+                    if (u != null && u.getEmail() != null) {
+                        int at = u.getEmail().indexOf('@');
+                        maskedEmail = at > 1
+                                ? u.getEmail().substring(0, 2) + "***" + u.getEmail().substring(at)
+                                : u.getEmail();
+                    }
+                    return new LobbyMemberDto(
+                            m.getUserId(),
+                            u != null ? u.getDisplayName() : m.getDisplayName(),
+                            maskedEmail,
+                            m.getLastZone(),
+                            m.getFirstJoinedAt().toEpochMilli(),
+                            m.getLastSeenAt().toEpochMilli()
+                    );
+                })
+                .toList();
     }
 
     private void requireOwner(UUID actorId, StudyHallEntity hall) {

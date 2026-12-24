@@ -7,18 +7,20 @@ import {
   Mic,
   PhoneCall,
   Plus,
+  RefreshCw,
   Send,
   Trash2,
   Users,
   VolumeX,
   X,
 } from 'lucide-react';
-import type { LivePeerState } from '../net/studyHubNet';
+import { fetchLobbyMembersApi, LivePeerState, LobbyMemberDto } from '../net/studyHubNet';
 import { isLobbyNameTaken, suggestAlternativeLobbyNames } from '../world/lobbyNameHelper';
-import { HallSettings, RoomGroupSession, UserRole, ZONE_META } from '../world/types';
+import { HallSettings, RoomGroupSession, UserRole, ZONE_META, ZoneType } from '../world/types';
 
 interface LecturerControlModalProps {
   role: UserRole;
+  accessToken: string;
   currentUserId: string;
   currentUserName: string;
   halls: HallSettings[];
@@ -79,6 +81,7 @@ const AMBER_BTN: React.CSSProperties = {
 
 export function LecturerControlModal({
   role,
+  accessToken,
   currentUserId,
   currentUserName,
   halls,
@@ -109,6 +112,9 @@ export function LecturerControlModal({
   const [draftAnnouncement, setDraftAnnouncement] = useState(myHall?.announcement ?? '');
   const [liveAlertText, setLiveAlertText] = useState('');
   const [callNote, setCallNote] = useState('');
+  const [roster, setRoster] = useState<LobbyMemberDto[]>([]);
+  const [rosterLoading, setRosterLoading] = useState(false);
+  const [studentSearch, setStudentSearch] = useState('');
 
   const [newTitle, setNewTitle] = useState('');
   const [newKind, setNewKind] = useState<'MEETING' | 'CO_STUDY'>('MEETING');
@@ -118,15 +124,86 @@ export function LecturerControlModal({
     setDraftAnnouncement(myHall?.announcement ?? '');
   }, [myHall?.id, myHall?.announcement]);
 
+  const loadRoster = () => {
+    if (!myHall || !accessToken || !/^[0-9a-f-]{36}$/i.test(myHall.id)) return;
+    setRosterLoading(true);
+    fetchLobbyMembersApi(accessToken, myHall.id)
+      .then((list) => setRoster(list))
+      .finally(() => setRosterLoading(false));
+  };
+
+  useEffect(() => {
+    loadRoster();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [myHall?.id, accessToken]);
+
   const officialRooms = sessions.filter((s) => s.official);
   const privateMeetings = sessions.filter((s) => s.kind === 'MEETING');
-  const lobbyStudents = myHall
-    ? livePeers.filter(
-        (p) =>
-          p.userId !== currentUserId &&
-          (!p.hallId || p.hallId === myHall.id),
+  const onlinePeersMap = new Map(
+    (myHall
+      ? livePeers.filter(
+          (p) => p.userId !== currentUserId && (!p.hallId || p.hallId === myHall.id),
+        )
+      : []
+    ).map((p) => [p.userId, p]),
+  );
+
+  // Merge live online students + persistent PostgreSQL roster so lecturer sees EVERY student!
+  const mergedStudents: Array<{
+    userId: string;
+    displayName: string;
+    email: string;
+    zone: string;
+    online: boolean;
+    lastSeenAt: number;
+    peerObj: LivePeerState;
+  }> = [];
+  const seenIds = new Set<string>();
+  onlinePeersMap.forEach((p) => {
+    seenIds.add(p.userId);
+    const dbMatch = roster.find((r) => r.userId === p.userId);
+    mergedStudents.push({
+      userId: p.userId,
+      displayName: p.displayName,
+      email: dbMatch?.email ?? '',
+      zone: p.zone,
+      online: true,
+      lastSeenAt: p.lastSeenMs,
+      peerObj: p,
+    });
+  });
+  for (const r of roster) {
+    if (seenIds.has(r.userId) || r.userId === currentUserId) continue;
+    mergedStudents.push({
+      userId: r.userId,
+      displayName: r.displayName,
+      email: r.email,
+      zone: r.lastZone || 'LOBBY',
+      online: false,
+      lastSeenAt: r.lastSeenAt,
+      peerObj: {
+        userId: r.userId,
+        displayName: r.displayName,
+        x: 0,
+        z: 0,
+        yaw: 0,
+        zone: (r.lastZone as ZoneType) || 'LOBBY',
+        seatId: null,
+        state: 'IDLE',
+        hallId: myHall?.id ?? null,
+        lastSeenMs: r.lastSeenAt,
+      },
+    });
+  }
+  const q = studentSearch.trim().toLowerCase();
+  const filteredStudents = q
+    ? mergedStudents.filter(
+        (s) =>
+          s.displayName.toLowerCase().includes(q) ||
+          s.email.toLowerCase().includes(q),
       )
-    : [];
+    : mergedStudents;
+  const onlineCount = mergedStudents.filter((s) => s.online).length;
   const nameTaken = isLobbyNameTaken(newHallName, halls);
   const nameSuggestions = nameTaken ? suggestAlternativeLobbyNames(newHallName, halls) : [];
 
@@ -532,29 +609,66 @@ export function LecturerControlModal({
               </div>
             )}
 
-            {/* Pinpoint Student & Call to Lobby to Speak */}
+            {/* Full Student Roster (Online + All Students Who Joined This Lobby) */}
             {myHall && (
               <div style={CARD_STYLE}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                   <span style={{ fontSize: 13, fontWeight: 800, color: '#1E211F', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <PhoneCall size={14} color="#D49A14" /> Students in Lobby ({lobbyStudents.length})
+                    <PhoneCall size={14} color="#D49A14" /> Students ({mergedStudents.length})
+                    {onlineCount > 0 && (
+                      <span style={{ fontSize: 10.5, fontWeight: 800, color: '#4E7C57' }}>
+                        · {onlineCount} online
+                      </span>
+                    )}
                   </span>
+                  <button
+                    type="button"
+                    onClick={loadRoster}
+                    title="Refresh student list"
+                    style={{
+                      border: '1px solid rgba(44,48,46,0.1)',
+                      background: '#F8F7F2',
+                      borderRadius: 999,
+                      padding: '4px 9px',
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: '#3F4441',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <RefreshCw size={11} /> Refresh
+                  </button>
                 </div>
+                {mergedStudents.length > 3 && (
+                  <input
+                    value={studentSearch}
+                    onChange={(e) => setStudentSearch(e.target.value)}
+                    placeholder="Filter students by name..."
+                    style={PILL_INPUT}
+                  />
+                )}
                 <input
                   value={callNote}
                   onChange={(e) => setCallNote(e.target.value)}
-                  placeholder="Optional message (default: come to lobby & speak)"
+                  placeholder="Optional call note (default: come to lobby & speak)"
                   style={PILL_INPUT}
                 />
-                {lobbyStudents.length === 0 ? (
+                {rosterLoading && mergedStudents.length === 0 ? (
                   <div style={{ fontSize: 12, color: '#73766E', fontWeight: 600, textAlign: 'center', padding: '8px 4px' }}>
-                    No other students online in your lobby right now.
+                    Loading students...
+                  </div>
+                ) : filteredStudents.length === 0 ? (
+                  <div style={{ fontSize: 12, color: '#73766E', fontWeight: 600, textAlign: 'center', padding: '8px 4px' }}>
+                    {q ? 'No matching students.' : 'No students have joined your lobby yet.'}
                   </div>
                 ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    {lobbyStudents.map((peer) => (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 240, overflowY: 'auto' }}>
+                    {filteredStudents.map((st) => (
                       <div
-                        key={peer.userId}
+                        key={st.userId}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
@@ -565,16 +679,30 @@ export function LecturerControlModal({
                           padding: '8px 10px',
                         }}
                       >
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: 12.5, fontWeight: 800, color: '#1E211F', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {peer.displayName}
-                          </div>
-                          <div style={{ fontSize: 11, fontWeight: 600, color: '#6B6E6B' }}>
-                            {ZONE_META[peer.zone]?.shortLabel ?? peer.zone}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                          <span
+                            style={{
+                              width: 9,
+                              height: 9,
+                              borderRadius: '50%',
+                              background: st.online ? '#4E9A57' : '#B5B8B1',
+                              flexShrink: 0,
+                            }}
+                          />
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: 12.5, fontWeight: 800, color: '#1E211F', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {st.displayName}
+                            </div>
+                            <div style={{ fontSize: 10.5, fontWeight: 600, color: '#6B6E6B', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {st.online
+                                ? `Online · ${ZONE_META[st.zone as ZoneType]?.shortLabel ?? st.zone}`
+                                : `Offline · Last: ${ZONE_META[st.zone as ZoneType]?.shortLabel ?? st.zone}`}
+                              {st.email ? ` · ${st.email}` : ''}
+                            </div>
                           </div>
                         </div>
                         <button
-                          onClick={() => onCallStudentToSpeak(myHall.id, peer, callNote.trim() || undefined)}
+                          onClick={() => onCallStudentToSpeak(myHall.id, st.peerObj, callNote.trim() || undefined)}
                           style={{
                             ...AMBER_BTN,
                             padding: '6px 12px',
@@ -582,7 +710,7 @@ export function LecturerControlModal({
                             flexShrink: 0,
                           }}
                         >
-                          <Mic size={12} /> Call to Speak
+                          <Mic size={12} /> Call
                         </button>
                       </div>
                     ))}

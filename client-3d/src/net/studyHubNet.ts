@@ -286,6 +286,47 @@ export async function archiveHallApi(token: string, id: string): Promise<void> {
   });
 }
 
+export interface LobbyMemberDto {
+  userId: string;
+  displayName: string;
+  email: string;
+  lastZone: string;
+  firstJoinedAt: number;
+  lastSeenAt: number;
+}
+
+export async function recordLobbyJoinApi(
+  token: string,
+  hallId: string,
+  zone: string,
+): Promise<void> {
+  if (!token || !/^[0-9a-f-]{36}$/i.test(hallId)) return;
+  try {
+    await fetch(`${API_BASE}/api/halls/${hallId}/join`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ zone }),
+    });
+  } catch {
+    // Best-effort roster tracking
+  }
+}
+
+export async function fetchLobbyMembersApi(
+  token: string,
+  hallId: string,
+): Promise<LobbyMemberDto[]> {
+  if (!token || !/^[0-9a-f-]{36}$/i.test(hallId)) return [];
+  const res = await fetch(`${API_BASE}/api/halls/${hallId}/members`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return [];
+  return res.json();
+}
+
 export async function updateMyRoleApi(
   token: string,
   role: UserRole,
