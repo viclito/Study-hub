@@ -67,7 +67,7 @@ public class PublicPolicyController {
                   <meta charset="utf-8" />
                   <meta name="viewport" content="width=device-width, initial-scale=1" />
                   <title>Privacy Policy — bervic Study Center</title>
-                  <style>%s</style>
+                  <style>{{STYLES}}</style>
                 </head>
                 <body>
                   <main class="card">
@@ -112,7 +112,7 @@ public class PublicPolicyController {
                   </main>
                 </body>
                 </html>
-                """.formatted(BASE_STYLES);
+                """.replace("{{STYLES}}", BASE_STYLES);
     }
 
     @GetMapping(value = {"/delete-account", "/delete-account.html"}, produces = MediaType.TEXT_HTML_VALUE)
@@ -124,7 +124,7 @@ public class PublicPolicyController {
                   <meta charset="utf-8" />
                   <meta name="viewport" content="width=device-width, initial-scale=1" />
                   <title>Delete Account — bervic Study Center</title>
-                  <style>%s</style>
+                  <style>{{STYLES}}</style>
                 </head>
                 <body>
                   <main class="card">
@@ -151,6 +151,6 @@ public class PublicPolicyController {
                   </main>
                 </body>
                 </html>
-                """.formatted(BASE_STYLES);
+                """.replace("{{STYLES}}", BASE_STYLES);
     }
 }
