@@ -2,8 +2,10 @@ package com.studyhub.social;
 
 import com.studyhub.auth.UserEntity;
 import com.studyhub.auth.UserRepository;
+import com.studyhub.push.FirebasePushService;
 import java.security.Principal;
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.messaging.handler.annotation.Payload;
@@ -15,15 +17,18 @@ public class SocialWebSocketController {
     private final FriendshipRepository friendshipRepository;
     private final UserRepository userRepository;
     private final SocialService socialService;
+    private final FirebasePushService firebasePushService;
 
     public SocialWebSocketController(
             FriendshipRepository friendshipRepository,
             UserRepository userRepository,
-            SocialService socialService
+            SocialService socialService,
+            FirebasePushService firebasePushService
     ) {
         this.friendshipRepository = friendshipRepository;
         this.userRepository = userRepository;
         this.socialService = socialService;
+        this.firebasePushService = firebasePushService;
     }
 
     public record FriendCallPayload(
@@ -89,6 +94,22 @@ public class SocialWebSocketController {
                         payload.lobbyName(),
                         msg,
                         Instant.now().toEpochMilli()
+                )
+        );
+        firebasePushService.sendToUser(
+                payload.targetUserId(),
+                "CALL_RING",
+                callerName + " is calling you!",
+                payload.lobbyName() != null && !payload.lobbyName().isBlank()
+                        ? "Tap to join " + payload.lobbyName()
+                        : msg,
+                true,
+                Map.of(
+                        "callId", callId,
+                        "callerId", callerId.toString(),
+                        "callerName", callerName,
+                        "lobbyId", payload.lobbyId() == null ? "" : payload.lobbyId(),
+                        "lobbyName", payload.lobbyName() == null ? "" : payload.lobbyName()
                 )
         );
     }

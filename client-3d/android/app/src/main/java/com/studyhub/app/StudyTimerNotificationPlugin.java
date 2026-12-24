@@ -19,6 +19,7 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.google.firebase.messaging.FirebaseMessaging;
 
 @CapacitorPlugin(name = "StudyTimerNotification")
 public class StudyTimerNotificationPlugin extends Plugin {
@@ -432,7 +433,42 @@ public class StudyTimerNotificationPlugin extends Plugin {
                 manager.cancel(SOCIAL_CALL_NOTIF_ID);
             }
         }
+        CheckInAlarmReceiver.stopAlarmSound();
         call.resolve();
+    }
+
+    @PluginMethod
+    public void getFcmToken(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            JSObject ret = new JSObject();
+            ret.put("token", "");
+            call.resolve(ret);
+            return;
+        }
+        try {
+            FirebaseMessaging.getInstance().getToken()
+                    .addOnCompleteListener(task -> {
+                        JSObject ret = new JSObject();
+                        if (task.isSuccessful() && task.getResult() != null) {
+                            String tok = task.getResult();
+                            context.getSharedPreferences(BervicFirebaseMessagingService.PREFS_NAME, Context.MODE_PRIVATE)
+                                    .edit()
+                                    .putString(BervicFirebaseMessagingService.KEY_FCM_TOKEN, tok)
+                                    .apply();
+                            ret.put("token", tok);
+                        } else {
+                            String cached = context.getSharedPreferences(BervicFirebaseMessagingService.PREFS_NAME, Context.MODE_PRIVATE)
+                                    .getString(BervicFirebaseMessagingService.KEY_FCM_TOKEN, "");
+                            ret.put("token", cached);
+                        }
+                        call.resolve(ret);
+                    });
+        } catch (Exception ex) {
+            JSObject ret = new JSObject();
+            ret.put("token", "");
+            call.resolve(ret);
+        }
     }
 
     @PluginMethod

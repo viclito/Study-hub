@@ -2,6 +2,7 @@ package com.studyhub.social;
 
 import com.studyhub.auth.UserEntity;
 import com.studyhub.auth.UserRepository;
+import com.studyhub.push.FirebasePushService;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -26,19 +27,22 @@ public class SocialService {
     private final FriendshipRepository friendshipRepository;
     private final DirectMessageRepository messageRepository;
     private final SimpMessagingTemplate messaging;
+    private final FirebasePushService firebasePushService;
 
     public SocialService(
             UserRepository userRepository,
             FriendRequestRepository requestRepository,
             FriendshipRepository friendshipRepository,
             DirectMessageRepository messageRepository,
-            SimpMessagingTemplate messaging
+            SimpMessagingTemplate messaging,
+            FirebasePushService firebasePushService
     ) {
         this.userRepository = userRepository;
         this.requestRepository = requestRepository;
         this.friendshipRepository = friendshipRepository;
         this.messageRepository = messageRepository;
         this.messaging = messaging;
+        this.firebasePushService = firebasePushService;
     }
 
     public record UserSearchDto(
@@ -219,6 +223,14 @@ public class SocialService {
 
         FriendRequestDto dto = toRequestDto(req);
         pushToUser(receiverId, "FRIEND_REQUEST", dto);
+        firebasePushService.sendToUser(
+                receiverId,
+                "FRIEND_REQUEST",
+                "New Friend Request",
+                dto.senderName() + " wants to connect on bervic Study Center.",
+                false,
+                Map.of("senderId", senderId.toString(), "requestId", dto.requestId().toString())
+        );
         return dto;
     }
 
@@ -283,6 +295,17 @@ public class SocialService {
         DirectMessageDto dto = DirectMessageDto.from(saved);
         pushToUser(receiverId, "DIRECT_MESSAGE", dto);
         pushToUser(senderId, "DIRECT_MESSAGE", dto);
+        String senderName = userRepository.findById(senderId)
+                .map(UserEntity::getDisplayName)
+                .orElse("Friend");
+        firebasePushService.sendToUser(
+                receiverId,
+                "DIRECT_MESSAGE",
+                senderName,
+                body.length() > 140 ? body.substring(0, 140) + "..." : body,
+                false,
+                Map.of("senderId", senderId.toString(), "messageId", saved.getId().toString())
+        );
         return dto;
     }
 

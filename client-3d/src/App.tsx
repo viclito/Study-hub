@@ -86,6 +86,7 @@ import {
   planToCloudPayload,
   saveCloudPreferences,
 } from './net/prefsSync';
+import { registerDevicePushToken, unregisterDevicePushToken } from './net/pushSync';
 import {
   deleteExamResultApi,
   fetchCloudStats,
@@ -837,9 +838,10 @@ export default function App() {
     });
   }, [stompStatus, activeHall.id, activeHall.name, authSession?.user.id, authSession?.user.displayName]);
 
-  // Fetch initial friend request & unread DM counts once signed in
+  // Fetch initial friend request & unread DM counts once signed in + register Android FCM push token
   useEffect(() => {
     if (!authSession?.accessToken || authSession.user.email.endsWith('@studyhub.local')) return;
+    registerDevicePushToken(authSession.accessToken).catch(() => {});
     fetchUnreadSummaryApi(authSession.accessToken)
       .then((s) => {
         setSocialUnreadMessages(s.unreadMessages || 0);
@@ -1138,6 +1140,7 @@ export default function App() {
   const handleGoogleSignOut = useCallback(async () => {
     const snap = timerSnapshotRef.current;
     if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+      unregisterDevicePushToken(authSession.accessToken).catch(() => {});
       try {
         await pushDailyStats(authSession.accessToken, {
           date: new Date().toISOString().slice(0, 10),

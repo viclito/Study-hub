@@ -6,6 +6,7 @@ import com.studyhub.auth.UserRole;
 import com.studyhub.focus.ZoneType;
 import com.studyhub.hall.StudyHallEntity;
 import com.studyhub.hall.StudyHallRepository;
+import com.studyhub.push.FirebasePushService;
 import java.security.Principal;
 import java.time.Instant;
 import java.util.Map;
@@ -24,17 +25,20 @@ public class WorldWebSocketController {
     private final DoubtService doubtService;
     private final UserRepository userRepository;
     private final StudyHallRepository hallRepository;
+    private final FirebasePushService firebasePushService;
 
     public WorldWebSocketController(
             SimpMessagingTemplate messaging,
             DoubtService doubtService,
             UserRepository userRepository,
-            StudyHallRepository hallRepository
+            StudyHallRepository hallRepository,
+            FirebasePushService firebasePushService
     ) {
         this.messaging = messaging;
         this.doubtService = doubtService;
         this.userRepository = userRepository;
         this.hallRepository = hallRepository;
+        this.firebasePushService = firebasePushService;
     }
 
     /**
@@ -125,6 +129,21 @@ public class WorldWebSocketController {
                 Instant.now().toEpochMilli()
         );
         messaging.convertAndSend("/topic/lobby." + hallId + ".alerts", event);
+        if (payload.targetUserId() != null && !payload.targetUserId().isBlank()) {
+            try {
+                UUID targetUuid = UUID.fromString(payload.targetUserId().trim());
+                firebasePushService.sendToUser(
+                        targetUuid,
+                        "CALL_STUDENT",
+                        "Lecturer " + senderName + " is calling you",
+                        msg,
+                        true,
+                        Map.of("hallId", hallId, "senderName", senderName)
+                );
+            } catch (IllegalArgumentException ignored) {
+                // Non-UUID target ID
+            }
+        }
     }
 
     /**
