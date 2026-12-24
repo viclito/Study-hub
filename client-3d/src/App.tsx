@@ -11,6 +11,7 @@ import {
   HelpCircle,
   LayoutGrid,
   User,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import {
@@ -49,6 +50,8 @@ import {
   saveExamResult,
 } from './components/ExamResultModal';
 import { LecturerControlModal } from './components/LecturerControlModal';
+import { FriendsModal } from './components/FriendsModal';
+import { IncomingCallModal, OutgoingCallCard } from './components/IncomingCallModal';
 import { LobbyBrowserModal } from './components/LobbyBrowserModal';
 import { LobbyHubScreen, SignInScreen } from './components/OnboardingFlow';
 import { RoomAccessModal } from './components/RoomAccessModal';
@@ -91,6 +94,16 @@ import {
   pushExamResult,
 } from './net/statsSync';
 import {
+  DirectMessageItem,
+  fetchUnreadSummaryApi,
+  FriendCallResponseEvent,
+  FriendCallRingEvent,
+  FriendItem,
+  publishFriendCall,
+  publishFriendCallRespond,
+  subscribeUserSocial,
+} from './net/socialNet';
+import {
   cancelCheckInAlarm,
   cancelMorningStudyAlarm,
   CheckInAlertMode,
@@ -103,6 +116,7 @@ import {
   showLobbyAlertNotification,
   showStudyTimerNotification,
   showWebCheckInNotification,
+  startNativeAlarmAlert,
   stopNativeAlarmSound,
   subscribeDesktopAlarms,
   syncEveningGoalReminder,
@@ -232,6 +246,12 @@ export default function App() {
   const [overflowSeats, setOverflowSeats] = useState<OverflowSeatDef[]>([]);
   const [idleInRoomSeconds, setIdleInRoomSeconds] = useState(0);
   const [seatNotice, setSeatNotice] = useState<string | null>(null);
+  const showToast = useCallback((msg: string) => {
+    setSeatNotice(msg);
+    window.setTimeout(() => {
+      setSeatNotice((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  }, []);
   const [walkGoal, setWalkGoal] = useState<WalkGoalTarget | null>(null);
 
   const [isSessionActive, setIsSessionActive] = useState(false);
@@ -405,8 +425,20 @@ export default function App() {
     return DEFAULT_AVATAR;
   });
   const [modal, setModal] = useState<
-    'doubt' | 'meeting-board' | 'meeting-access' | 'costudy-access' | 'stats' | 'avatar' | 'lecturer' | 'lobbies' | 'checkin' | 'plan' | null
+    'doubt' | 'meeting-board' | 'meeting-access' | 'costudy-access' | 'stats' | 'avatar' | 'lecturer' | 'lobbies' | 'checkin' | 'plan' | 'friends' | null
   >(null);
+  const [socialUnreadMessages, setSocialUnreadMessages] = useState(0);
+  const [socialPendingRequests, setSocialPendingRequests] = useState(0);
+  const [socialRefreshTick, setSocialRefreshTick] = useState(0);
+  const [latestIncomingMsg, setLatestIncomingMsg] = useState<DirectMessageItem | null>(null);
+  const [incomingCall, setIncomingCall] = useState<FriendCallRingEvent | null>(null);
+  const [outgoingCall, setOutgoingCall] = useState<{ callId: string; targetUserId: string; friendName: string } | null>(null);
+  const outgoingCallTimeoutRef = useRef<number | null>(null);
+  const incomingCallTimeoutRef = useRef<number | null>(null);
+  const modalRef = useRef(modal);
+  useEffect(() => {
+    modalRef.current = modal;
+  }, [modal]);
   const [navMenu, setNavMenu] = useState<'rooms' | 'tools' | 'joystick' | null>(null);
   const [checkInMinutes, setCheckInMinutes] = useState<number>(() => {
     try {
@@ -804,6 +836,187 @@ export default function App() {
     });
   }, [stompStatus, activeHall.id, activeHall.name, authSession?.user.id, authSession?.user.displayName]);
 
+  // Fetch initial friend request & unread DM counts once signed in
+  useEffect(() => {
+    if (!authSession?.accessToken || authSession.user.email.endsWith('@studyhub.local')) return;
+    fetchUnreadSummaryApi(authSession.accessToken)
+      .then((s) => {
+        setSocialUnreadMessages(s.unreadMessages || 0);
+        setSocialPendingRequests(s.pendingRequests || 0);
+      })
+      .catch(() => {});
+  }, [authSession?.accessToken, authSession?.user.email, socialRefreshTick]);
+
+  // Subscribe to private user STOMP channel for friend requests, DMs & ringing calls
+  useEffect(() => {
+    if (stompStatus !== 'live' || !stompClientRef.current || !authSession?.user.id) return;
+    if (authSession.user.email.endsWith('@studyhub.local')) return;
+    const myId = authSession.user.id;
+    return subscribeUserSocial(stompClientRef.current, myId, (event) => {
+      if (event.type === 'FRIEND_REQUEST') {
+        setSocialRefreshTick((t) => t + 1);
+        setSocialPendingRequests((c) => c + 1);
+        const req = event.payload as { senderName?: string };
+        showToast(`${req?.senderName || 'Someone'} sent you a friend request!`);
+        showLobbyAlertNotification('New Friend Request', `${req?.senderName || 'A learner'} wants to connect.`, false);
+        return;
+      }
+      if (event.type === 'FRIEND_UPDATED') {
+        setSocialRefreshTick((t) => t + 1);
+        return;
+      }
+      if (event.type === 'DIRECT_MESSAGE') {
+        const msg = event.payload as DirectMessageItem;
+        setLatestIncomingMsg(msg);
+        setSocialRefreshTick((t) => t + 1);
+        if (msg.senderId !== myId && modalRef.current !== 'friends') {
+          setSocialUnreadMessages((c) => c + 1);
+          showToast('New message from a friend');
+          showLobbyAlertNotification('New Message', msg.body.slice(0, 80), false);
+        }
+        return;
+      }
+      if (event.type === 'CALL_RING') {
+        const call = event.payload as FriendCallRingEvent;
+        if (!call || call.callerId === myId) return;
+        setIncomingCall(call);
+        startNativeAlarmAlert('alarm', 'classic_bell');
+        showLobbyAlertNotification(
+          `${call.callerName} is calling you!`,
+          call.lobbyName ? `Tap to join ${call.lobbyName}` : call.message,
+          true,
+        );
+        if (incomingCallTimeoutRef.current) window.clearTimeout(incomingCallTimeoutRef.current);
+        incomingCallTimeoutRef.current = window.setTimeout(() => {
+          setIncomingCall((cur) => {
+            if (cur?.callId === call.callId) {
+              stopNativeAlarmSound();
+              return null;
+            }
+            return cur;
+          });
+        }, 45000);
+        return;
+      }
+      if (event.type === 'CALL_RESPONSE') {
+        const resp = event.payload as FriendCallResponseEvent;
+        if (resp.status === 'CANCELLED') {
+          setIncomingCall((cur) => {
+            if (cur?.callId === resp.callId) {
+              stopNativeAlarmSound();
+              return null;
+            }
+            return cur;
+          });
+          return;
+        }
+        if (outgoingCallTimeoutRef.current) {
+          window.clearTimeout(outgoingCallTimeoutRef.current);
+          outgoingCallTimeoutRef.current = null;
+        }
+        setOutgoingCall((cur) => (cur?.callId === resp.callId ? null : cur));
+        if (resp.status === 'ACCEPTED') {
+          showToast(`${resp.responderName} answered and is joining!`);
+        } else if (resp.status === 'DECLINED') {
+          showToast(`${resp.responderName} declined the call.`);
+        } else if (resp.status === 'MISSED') {
+          showToast(`${resp.responderName} didn't answer.`);
+        }
+      }
+    });
+  }, [stompStatus, authSession?.user.id, authSession?.user.email, showToast]);
+
+  const handleCallFriend = useCallback(
+    (friend: FriendItem) => {
+      if (!authSession || authSession.user.email.endsWith('@studyhub.local')) {
+        showToast('Sign in to call friends.');
+        return;
+      }
+      const callId = `call-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const myName = avatarConfigRef.current.displayName || authSession.user.displayName || 'Friend';
+      const sent = publishFriendCall(stompClientRef.current, {
+        callId,
+        targetUserId: friend.userId,
+        callerName: myName,
+        lobbyId: activeHall.id,
+        lobbyName: activeHall.name,
+        message: `Come join me in ${activeHall.name}!`,
+      });
+      if (!sent) {
+        showToast('Connect online to ring your friend.');
+        return;
+      }
+      setOutgoingCall({ callId, targetUserId: friend.userId, friendName: friend.displayName });
+      setModal(null);
+      if (outgoingCallTimeoutRef.current) window.clearTimeout(outgoingCallTimeoutRef.current);
+      outgoingCallTimeoutRef.current = window.setTimeout(() => {
+        setOutgoingCall((cur) => (cur?.callId === callId ? null : cur));
+        showToast(`${friend.displayName} didn't answer.`);
+      }, 45000);
+    },
+    [authSession, activeHall.id, activeHall.name, showToast],
+  );
+
+  const handleCancelOutgoingCall = useCallback(() => {
+    if (!outgoingCall) return;
+    publishFriendCallRespond(stompClientRef.current, {
+      callId: outgoingCall.callId,
+      targetUserId: outgoingCall.targetUserId,
+      responderName: avatarConfigRef.current.displayName || 'Caller',
+      status: 'CANCELLED',
+    });
+    if (outgoingCallTimeoutRef.current) {
+      window.clearTimeout(outgoingCallTimeoutRef.current);
+      outgoingCallTimeoutRef.current = null;
+    }
+    setOutgoingCall(null);
+  }, [outgoingCall]);
+
+  const handleAnswerIncomingCall = useCallback(() => {
+    if (!incomingCall) return;
+    stopNativeAlarmSound();
+    if (incomingCallTimeoutRef.current) {
+      window.clearTimeout(incomingCallTimeoutRef.current);
+      incomingCallTimeoutRef.current = null;
+    }
+    publishFriendCallRespond(stompClientRef.current, {
+      callId: incomingCall.callId,
+      targetUserId: incomingCall.callerId,
+      responderName: avatarConfigRef.current.displayName || authSession?.user.displayName || 'Friend',
+      status: 'ACCEPTED',
+    });
+    const lobbyId = incomingCall.lobbyId;
+    const callerName = incomingCall.callerName;
+    setIncomingCall(null);
+    if (lobbyId && role !== 'STAFF') {
+      const targetHall = halls.find((h) => h.id === lobbyId);
+      if (targetHall) {
+        setActiveHallId(targetHall.id);
+        setEnteredLobby(true);
+      }
+    }
+    setEnteredLobby(true);
+    const [x, zp] = ZONE_META.LOBBY.spawn;
+    setWalkGoal({ x, z: zp, token: Date.now() });
+    showToast(`Joined ${callerName}!`);
+  }, [incomingCall, authSession?.user.displayName, halls, role, showToast]);
+
+  const handleDeclineIncomingCall = useCallback(() => {
+    if (!incomingCall) return;
+    stopNativeAlarmSound();
+    if (incomingCallTimeoutRef.current) {
+      window.clearTimeout(incomingCallTimeoutRef.current);
+      incomingCallTimeoutRef.current = null;
+    }
+    publishFriendCallRespond(stompClientRef.current, {
+      callId: incomingCall.callId,
+      targetUserId: incomingCall.callerId,
+      responderName: avatarConfigRef.current.displayName || authSession?.user.displayName || 'Friend',
+      status: 'DECLINED',
+    });
+    setIncomingCall(null);
+  }, [incomingCall, authSession?.user.displayName]);
+
   const handleCreateLobby = useCallback(
     async (payload: {
       name: string;
@@ -960,6 +1173,11 @@ export default function App() {
     setLivePeers([]);
     livePeersMapRef.current.clear();
     setStompStatus('offline');
+    setIncomingCall(null);
+    setOutgoingCall(null);
+    setSocialUnreadMessages(0);
+    setSocialPendingRequests(0);
+    setLatestIncomingMsg(null);
     setAuthError(null);
   }, [authSession]);
 
@@ -1457,13 +1675,6 @@ export default function App() {
     }
     return set;
   }, [crowdPeers, livePeers, roomGroups]);
-
-  const showToast = useCallback((msg: string) => {
-    setSeatNotice(msg);
-    window.setTimeout(() => {
-      setSeatNotice((prev) => (prev === msg ? null : prev));
-    }, 3200);
-  }, []);
 
   const sitAt = useCallback((seat: SeatSpot) => {
     // Exclusive seating guard: never allow two learners to share one occupied seat!
@@ -2572,6 +2783,29 @@ export default function App() {
             >
               <CalendarClock size={15} /> Plan
             </button>
+            <button
+              onClick={() => {
+                setModal('friends');
+                setNavMenu(null);
+              }}
+              style={{
+                border: '1px solid rgba(245,170,8,0.55)',
+                borderRadius: 10,
+                padding: '9px 14px',
+                fontSize: 12.5,
+                fontWeight: 700,
+                color: '#7D5800',
+                background: 'rgba(255,196,36,0.2)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <UserPlus size={15} /> Friends
+              {socialUnreadMessages + socialPendingRequests > 0
+                ? ` (${socialUnreadMessages + socialPendingRequests})`
+                : ''}
+            </button>
           </div>
         )}
 
@@ -2678,7 +2912,12 @@ export default function App() {
             }}
           >
             <LayoutGrid size={15} />
-            <span>Tools{waitingBoothIds.size > 0 ? ` (${waitingBoothIds.size})` : ''}</span>
+            <span>
+              Tools
+              {waitingBoothIds.size + socialUnreadMessages + socialPendingRequests > 0
+                ? ` (${waitingBoothIds.size + socialUnreadMessages + socialPendingRequests})`
+                : ''}
+            </span>
             <ChevronUp className="nav-chevron" size={13} style={{ opacity: 0.65 }} />
           </button>
 
@@ -3040,6 +3279,38 @@ export default function App() {
           config={avatarConfig}
           onChange={setAvatarConfig}
           onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === 'friends' && authSession && (
+        <FriendsModal
+          token={authSession.accessToken}
+          myUserId={authSession.user.id}
+          isGuestAccount={authSession.user.email.endsWith('@studyhub.local')}
+          livePeers={livePeers}
+          latestIncomingMessage={latestIncomingMsg}
+          socialRefreshTick={socialRefreshTick}
+          onCallFriend={handleCallFriend}
+          onUnreadChanged={(msgCount, reqCount) => {
+            setSocialUnreadMessages(msgCount);
+            setSocialPendingRequests(reqCount);
+          }}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {outgoingCall && (
+        <OutgoingCallCard
+          friendName={outgoingCall.friendName}
+          onCancel={handleCancelOutgoingCall}
+        />
+      )}
+
+      {incomingCall && (
+        <IncomingCallModal
+          call={incomingCall}
+          onAccept={handleAnswerIncomingCall}
+          onDecline={handleDeclineIncomingCall}
         />
       )}
 

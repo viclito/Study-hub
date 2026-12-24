@@ -4,7 +4,7 @@ import { Environment, Html, OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
 import { Avatar3D } from './Avatar3D';
-import { CrowdManager, FpsReporter, makeLearnerConfig } from './CrowdManager';
+import { FpsReporter } from './CrowdManager';
 import { GlbModel } from './GlbModel';
 import { CO_STUDY_AREAS, computeCoStudyChairs, FURNITURE, OverflowSeatDef, ROOM_LABELS, SEATS, WALLS } from './layout';
 import { findWalkingPath, resolveWallCollision } from './navigation';
@@ -17,6 +17,12 @@ import {
   createStripedRugTexture,
 } from './textures';
 import { AvatarConfig, DEFAULT_AVATAR, detectZone, RoomGroupSession, SeatSpot, UserRole, ZONE_META, ZoneType } from './types';
+
+function getFirstName(name?: string): string {
+  const clean = (name ?? '').trim();
+  if (!clean) return 'Learner';
+  return clean.split(/\s+/)[0];
+}
 
 export interface WalkGoalTarget {
   x: number;
@@ -698,6 +704,24 @@ function PlayerRig({
             seated={seatedSpot !== null}
           />
         </Suspense>
+        <Html position={[0, seatedSpot ? 1.56 : 1.98, 0]} center distanceFactor={20} zIndexRange={[6, 0]}>
+          <div
+            style={{
+              background: 'rgba(255, 252, 244, 0.94)',
+              border: '1.5px solid #F5AA08',
+              color: '#1E211F',
+              borderRadius: 999,
+              padding: '2px 8px',
+              fontSize: 10,
+              fontWeight: 800,
+              whiteSpace: 'nowrap',
+              pointerEvents: 'none',
+              boxShadow: '0 2px 8px rgba(30,33,31,0.14)',
+            }}
+          >
+            {getFirstName(avatarConfig.displayName)}
+          </div>
+        </Html>
       </group>
     </>
   );
@@ -741,20 +765,6 @@ function DynamicCoStudyGroups({ roomGroups }: { roomGroups: RoomGroupSession[] }
                     opacity={0.72}
                   />
                 </mesh>
-                {idx < memberCount && (
-                  <group
-                    position={[ch.position[0], ch.position[1], ch.position[2]]}
-                    rotation={[0, ch.yaw, 0]}
-                  >
-                    <Avatar3D
-                      config={makeLearnerConfig(idx + areaId.length * 3, group?.approvedMembers[idx])}
-                      seated
-                      isRemote
-                      castShadow={false}
-                      phaseOffset={(idx * 0.29) % 1}
-                    />
-                  </group>
-                )}
               </group>
             ))}
             {group && (
@@ -792,33 +802,10 @@ function MeetingRoomPrivacyShell({
   isLobbyLecturer: boolean;
   allMeetings: RoomGroupSession[];
 }) {
-  const meetingSeats = useMemo(
-    () => SEATS.filter((s) => s.zone === 'MEETING_ROOM'),
-    [],
-  );
-
-  // If the current user IS inside an approved meeting, show ONLY their meeting's seated members
+  // Show only the room label inside meetings — never spawn fake/computer avatars!
   if (activeMeeting) {
-  return (
+    return (
       <group name="private-meeting-inside">
-        {activeMeeting.approvedMembers.slice(0, meetingSeats.length).map((name, idx) => {
-          const seat = meetingSeats[idx];
-  return (
-            <group
-              key={`${activeMeeting.id}-${name}-${idx}`}
-              position={[seat.position[0], seat.position[1], seat.position[2]]}
-              rotation={[0, seat.yaw, 0]}
-            >
-              <Avatar3D
-                config={makeLearnerConfig(idx + 17, name)}
-                seated
-                isRemote
-                castShadow={false}
-                phaseOffset={(idx * 0.19) % 1}
-              />
-            </group>
-          );
-        })}
         <Html position={[-15.5, 2.35, 11.0]} center distanceFactor={22} zIndexRange={[5, 0]}>
           <div
             style={{
@@ -839,29 +826,10 @@ function MeetingRoomPrivacyShell({
     );
   }
 
-  // Lobby Lecturer sees cleanly inside every private meeting in their own lobby
+  // Lobby Lecturer sees cleanly inside every private meeting in their own lobby (real livePeers only)
   if (isLobbyLecturer) {
-    const members = allMeetings.flatMap((m) => m.approvedMembers).slice(0, meetingSeats.length);
     return (
       <group name="private-meeting-lecturer-view">
-        {members.map((name, idx) => {
-          const seat = meetingSeats[idx];
-          return (
-            <group
-              key={`lec-${name}-${idx}`}
-              position={[seat.position[0], seat.position[1], seat.position[2]]}
-              rotation={[0, seat.yaw, 0]}
-            >
-              <Avatar3D
-                config={makeLearnerConfig(idx + 17, name)}
-                seated
-                isRemote
-                castShadow={false}
-                phaseOffset={(idx * 0.19) % 1}
-              />
-            </group>
-          );
-        })}
         <Html position={[-15.5, 2.35, 11.0]} center distanceFactor={22} zIndexRange={[5, 0]}>
           <div
             style={{
@@ -1168,11 +1136,7 @@ export function StudyHubScene(props: StudyHubSceneProps) {
       />
       </Suspense>
 
-      <Suspense fallback={null}>
-        <CrowdManager peerCount={props.peerCount} />
-      </Suspense>
-
-      {/* Real STOMP-synchronized multiplayer learners from other browser tabs / devices */}
+      {/* Real STOMP-synchronized multiplayer learners only (zero computer/bot avatars) */}
       <Suspense fallback={null}>
         {props.livePeers.map((peer) => {
           const mergedConfig: AvatarConfig = {
@@ -1193,20 +1157,21 @@ export function StudyHubScene(props: StudyHubSceneProps) {
                 isRemote
                 castShadow={false}
               />
-              <Html position={[0, 1.95, 0]} center distanceFactor={20} zIndexRange={[5, 0]}>
+              <Html position={[0, peer.state === 'SIT' ? 1.56 : 1.98, 0]} center distanceFactor={20} zIndexRange={[5, 0]}>
                 <div
                   style={{
                     background: 'rgba(59, 110, 140, 0.92)',
                     color: '#fff',
-                    borderRadius: 6,
-                    padding: '1px 6px',
-                    fontSize: 9.5,
+                    borderRadius: 999,
+                    padding: '2px 8px',
+                    fontSize: 10,
                     fontWeight: 700,
                     whiteSpace: 'nowrap',
                     pointerEvents: 'none',
+                    boxShadow: '0 2px 8px rgba(30,33,31,0.16)',
                   }}
                 >
-                  ● Peer: {peer.displayName}
+                  {getFirstName(peer.displayName)}
                 </div>
               </Html>
             </group>

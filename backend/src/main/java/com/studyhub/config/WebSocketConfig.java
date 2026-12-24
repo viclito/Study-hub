@@ -69,6 +69,15 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                     } catch (JwtException ex) {
                         throw new IllegalArgumentException("Invalid JWT on STOMP CONNECT", ex);
                     }
+                } else if (accessor != null && StompCommand.SUBSCRIBE.equals(accessor.getCommand())) {
+                    String dest = accessor.getDestination();
+                    if (dest != null && dest.startsWith("/topic/user.") && dest.endsWith(".social")) {
+                        String requestedUserId = dest.substring("/topic/user.".length(), dest.length() - ".social".length());
+                        Principal principal = accessor.getUser();
+                        if (principal == null || !principal.getName().equals(requestedUserId)) {
+                            throw new IllegalArgumentException("Forbidden subscription to another user's private social channel");
+                        }
+                    }
                 }
                 return message;
             }
