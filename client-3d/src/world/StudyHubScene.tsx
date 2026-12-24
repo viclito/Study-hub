@@ -55,6 +55,7 @@ interface StudyHubSceneProps {
   livePeers: LivePeerState[];
   userRole?: UserRole;
   isLobbyLecturer?: boolean;
+  allowLecturerRoomVisit?: boolean;
   onLecturerDenied?: () => void;
   onPlayerMove?: (state: {
     x: number;
@@ -1041,7 +1042,9 @@ export function StudyHubScene(props: StudyHubSceneProps) {
         (seat) =>
           seat.zone !== 'CO_STUDY' &&
           (seat.zone !== 'MEETING_ROOM' || activeMeeting !== null || Boolean(props.isLobbyLecturer)) &&
-          (seat.zone !== 'LECTURER_ROOM' || Boolean(props.isLobbyLecturer)),
+          (seat.zone !== 'LECTURER_ROOM' ||
+            Boolean(props.isLobbyLecturer) ||
+            (Boolean(props.allowLecturerRoomVisit) && seat.seatId.startsWith('lecturer-guest-'))),
       ).map((seat) => {
         const isWaitingDoubt = props.waitingBoothIds.has(seat.seatId);
         const isOccupied = props.occupiedSeatIds.has(seat.seatId);
@@ -1209,7 +1212,7 @@ export function StudyHubScene(props: StudyHubSceneProps) {
         overflowSeats={props.overflowSeats}
         occupiedSeatIds={props.occupiedSeatIds}
         hasActiveMeeting={activeMeeting !== null || Boolean(props.isLobbyLecturer)}
-        allowLecturerRoom={Boolean(props.isLobbyLecturer)}
+        allowLecturerRoom={Boolean(props.isLobbyLecturer) || Boolean(props.allowLecturerRoomVisit)}
         onLecturerDenied={props.onLecturerDenied}
         onPlayerMove={props.onPlayerMove}
         onAutoSitArrive={props.onAutoSitArrive}

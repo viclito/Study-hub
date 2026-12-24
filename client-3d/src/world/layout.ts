@@ -48,6 +48,7 @@ const LOCAL_SEATS_BY_MODEL: Record<string, LocalSeatDef[]> = {
     { lx: 0.42, lz: -0.18, targetX: 0.42, targetZ: -1.0, seatY: 0.1 },
   ],
   reception_desk: [{ lx: 0, lz: -0.68, targetX: 0, targetZ: 0.4, seatY: 0.04 }],
+  co_study_chair: [{ lx: 0, lz: 0, targetX: 0, targetZ: 1.0, seatY: 0.04 }],
   beanbag: [{ lx: 0, lz: -0.05, targetX: 0, targetZ: -1.0, seatY: -0.08 }],
 };
 
@@ -55,6 +56,10 @@ const LOCAL_SEATS_BY_MODEL: Record<string, LocalSeatDef[]> = {
 export const FURNITURE: FurniturePlacement[] = [
   // Lecturer & Staff Room (X: -4..+4, Z: -16..-10.5) — raised glass faculty cabin overlooking campus
   { model: 'reception_desk', pos: [0, 0, -13.8], rotY: Math.PI, seatPrefix: 'lecturer-desk-1', seatZone: 'LECTURER_ROOM' },
+  // 3 visitor/student chairs positioned directly opposite the lecturer's desk for called students
+  { model: 'co_study_chair', pos: [-1.15, 0, -12.1], rotY: Math.atan2(1.15, -1.7), seatPrefix: 'lecturer-guest-1', seatZone: 'LECTURER_ROOM' },
+  { model: 'co_study_chair', pos: [0.0, 0, -12.1], rotY: Math.PI, seatPrefix: 'lecturer-guest-2', seatZone: 'LECTURER_ROOM' },
+  { model: 'co_study_chair', pos: [1.15, 0, -12.1], rotY: Math.atan2(-1.15, -1.7), seatPrefix: 'lecturer-guest-3', seatZone: 'LECTURER_ROOM' },
   { model: 'bookshelf', pos: [-2.6, 0, -15.3], rotY: 0 },
   { model: 'bookshelf', pos: [2.6, 0, -15.3], rotY: 0 },
   { model: 'whiteboard', pos: [0, 1.05, -15.72] },

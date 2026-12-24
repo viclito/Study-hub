@@ -560,6 +560,7 @@ export default function App() {
   }, [enteredLobby]);
   const [livePeers, setLivePeers] = useState<LivePeerState[]>([]);
   const [activeLobbyAlert, setActiveLobbyAlert] = useState<LobbyAlertEvent | null>(null);
+  const [invitedToLecturerRoom, setInvitedToLecturerRoom] = useState(false);
   const activeHallIdRef = useRef<string>(activeHallId);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -1711,14 +1712,23 @@ export default function App() {
     }
     if (seat.zone === 'CO_STUDY') setModal('costudy-access');
     if (seat.zone === 'LECTURER_ROOM') {
+      const isGuestChair = seat.seatId.startsWith('lecturer-guest-');
+      if (isGuestChair && (invitedToLecturerRoom || isActiveHallLecturer)) {
+        showToast(
+          isActiveHallLecturer
+            ? 'Seated in visitor chair'
+            : 'Joined Lecturer Room — ready to speak!',
+        );
+        return;
+      }
       if (!isActiveHallLecturer) {
         setSeatedSpot(null);
-        showToast('Lecturers only — only this lobby’s lecturer can access this room.');
+        showToast('Lecturers only — only this lobby’s lecturer can sit in the lecturer chair.');
         return;
       }
       setModal('lecturer');
     }
-  }, [activeMeetingId, occupiedSeatIds, seatedSpot?.seatId, showToast, isActiveHallLecturer]);
+  }, [activeMeetingId, occupiedSeatIds, seatedSpot?.seatId, showToast, isActiveHallLecturer, invitedToLecturerRoom]);
 
   // Finds the first open seat in a zone — or dynamically spawns an N+1th overflow seat if full!
   const findOrCreateSeatInZone = useCallback((z: ZoneType): SeatSpot => {
@@ -1818,6 +1828,9 @@ export default function App() {
       examSeatedAtRef.current = null;
       examSeatedSecondsRef.current = 0;
       return;
+    }
+    if (prev === 'LECTURER_ROOM' && zone !== 'LECTURER_ROOM' && invitedToLecturerRoom) {
+      setInvitedToLecturerRoom(false);
     }
     if (prev === 'EXAM_HALL' && zone !== 'EXAM_HALL') {
       if (examSeatedAtRef.current !== null) {
@@ -2265,6 +2278,7 @@ export default function App() {
         livePeers={livePeers}
         userRole={role}
         isLobbyLecturer={isActiveHallLecturer}
+        allowLecturerRoomVisit={invitedToLecturerRoom}
         onLecturerDenied={() => showToast('Lecturers only — only this lobby’s lecturer can enter.')}
         onPlayerMove={handlePlayerMove}
         onAutoSitArrive={sitAt}
@@ -3531,9 +3545,25 @@ export default function App() {
               onClick={() => {
                 setActiveLobbyAlert(null);
                 setSeatedSpot(null);
-                const [x, zp] = ZONE_META.LOBBY.spawn;
-                setWalkGoal({ x, z: zp, token: Date.now() });
-                showToast('Walking to the lobby — ready to speak!');
+                setInvitedToLecturerRoom(true);
+                const guestChairs = SEATS.filter(
+                  (s) => s.zone === 'LECTURER_ROOM' && s.seatId.startsWith('lecturer-guest-'),
+                );
+                const openGuest =
+                  guestChairs.find((s) => !occupiedSeatIds.has(s.seatId)) ?? guestChairs[0];
+                if (openGuest) {
+                  setWalkGoal({
+                    x: openGuest.position[0],
+                    z: openGuest.position[2],
+                    token: Date.now(),
+                    autoSitSeat: openGuest,
+                  });
+                  showToast('Walking to Lecturer Room — taking your seat opposite the lecturer!');
+                } else {
+                  const [x, zp] = ZONE_META.LECTURER_ROOM.spawn;
+                  setWalkGoal({ x, z: zp, token: Date.now() });
+                  showToast('Walking to Lecturer Room — ready to speak!');
+                }
               }}
               style={{
                 border: 'none',
@@ -3547,7 +3577,7 @@ export default function App() {
                 boxShadow: '0 4px 12px rgba(245, 170, 8, 0.28)',
               }}
             >
-              Come to Lobby & Speak
+              Go to Lecturer Room & Sit
             </button>
           )}
         </div>
