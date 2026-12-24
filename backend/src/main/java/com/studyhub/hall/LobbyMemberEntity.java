@@ -54,6 +54,9 @@ public class LobbyMemberEntity {
     @Column(name = "last_zone", nullable = false, length = 32)
     private String lastZone = "LOBBY";
 
+    @Column(name = "batch_group", nullable = false, length = 64)
+    private String batchGroup = "General";
+
     @Column(name = "first_joined_at", nullable = false)
     private Instant firstJoinedAt;
 
@@ -82,6 +85,10 @@ public class LobbyMemberEntity {
     public void setDisplayName(String displayName) { this.displayName = displayName; }
     public String getLastZone() { return lastZone; }
     public void setLastZone(String lastZone) { this.lastZone = lastZone; }
+    public String getBatchGroup() { return batchGroup; }
+    public void setBatchGroup(String batchGroup) {
+        this.batchGroup = (batchGroup == null || batchGroup.isBlank()) ? "General" : batchGroup.trim();
+    }
     public Instant getFirstJoinedAt() { return firstJoinedAt; }
     public Instant getLastSeenAt() { return lastSeenAt; }
     public void setLastSeenAt(Instant lastSeenAt) { this.lastSeenAt = lastSeenAt; }

@@ -66,10 +66,14 @@ import {
   createHallApi,
   deleteMyAccountApi,
   dtoToHallSettings,
+  extractInviteCodeFromInput,
   fetchActiveHalls,
+  fetchMyLobbyInvitationsApi,
+  joinHallByInviteApi,
   LivePeerState,
   loadSavedAuthSession,
   LobbyAlertEvent,
+  LobbyInvitationDto,
   loginGuestSession,
   loginWithGoogleIdToken,
   loginWithPassword,
@@ -80,6 +84,7 @@ import {
   publishLobbySpeakRespond,
   recordLobbyJoinApi,
   registerWithPassword,
+  respondLobbyInvitationApi,
   saveAvatarApi,
   subscribeLobbyAlerts,
   updateHallApi,
@@ -402,23 +407,6 @@ export default function App() {
       // Ignore
     }
   }, [unlockedInviteCodes]);
-
-  // Auto-open shared private lobby when visiting ?lobby=INVITE_CODE
-  useEffect(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const code = params.get('lobby');
-      if (!code) return;
-      const upper = code.trim().toUpperCase();
-      setUnlockedInviteCodes((prev) => (prev.includes(upper) ? prev : [...prev, upper]));
-      const match = halls.find((h) => h.inviteCode?.toUpperCase() === upper);
-      if (match) {
-        setActiveHallId(match.id);
-      }
-    } catch {
-      // Ignore
-    }
-  }, [halls]);
   const [crowdPeers, setCrowdPeers] = useState(0); // Real multiplayer only (no fake system avatars)
   const [liveFps, setLiveFps] = useState<number | null>(null);
   const [avatarConfig, setAvatarConfig] = useState<AvatarConfig>(() => {
@@ -569,6 +557,7 @@ export default function App() {
   const [showLecturerPrompt, setShowLecturerPrompt] = useState(false);
   const [lecturerPromptNote, setLecturerPromptNote] = useState('');
   const [speakRequestPending, setSpeakRequestPending] = useState(false);
+  const [pendingLobbyInvites, setPendingLobbyInvites] = useState<LobbyInvitationDto[]>([]);
   const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
   const [deleteAccountBusy, setDeleteAccountBusy] = useState(false);
   const occupiedSeatIdsRef = useRef<Set<string>>(new Set());
@@ -802,6 +791,34 @@ export default function App() {
     [authSession?.user.id, authSession?.user.displayName, avatarConfig.displayName],
   );
 
+  // Auto-open shared private lobby when visiting ?lobby=INVITE_CODE or /join/INVITE_CODE
+  useEffect(() => {
+    try {
+      const pathMatch = window.location.pathname.match(/\/join\/([A-Za-z0-9_-]+)/i);
+      const params = new URLSearchParams(window.location.search);
+      const rawCode = pathMatch?.[1] ?? params.get('lobby') ?? params.get('invite');
+      if (!rawCode) return;
+      const upper = extractInviteCodeFromInput(rawCode);
+      if (!upper) return;
+      setUnlockedInviteCodes((prev) => (prev.includes(upper) ? prev : [...prev, upper]));
+      const match = halls.find((h) => h.inviteCode?.toUpperCase() === upper);
+      if (match) {
+        setActiveHallId(match.id);
+      } else if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local') && role !== 'STAFF') {
+        joinHallByInviteApi(authSession.accessToken, upper)
+          .then((joined) => {
+            setHalls((prev) => (prev.some((h) => h.id === joined.id) ? prev : [joined, ...prev]));
+            setActiveHallId(joined.id);
+            setEnteredLobby(true);
+            showToast(`Joined ${joined.name}!`);
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // Ignore
+    }
+  }, [halls, authSession?.accessToken, authSession?.user.email, role, showToast]);
+
   const isActiveHallLecturer = role === 'STAFF' && isHallOwnedByMe(activeHall);
 
   const lecturerInRoomPeer = useMemo(() => {
@@ -954,7 +971,7 @@ export default function App() {
     recordLobbyJoinApi(authSession.accessToken, activeHall.id, zone);
   }, [enteredLobby, authSession?.accessToken, authSession?.user.email, activeHall.id, zone]);
 
-  // Fetch initial friend request & unread DM counts once signed in + register Android FCM push token
+  // Fetch initial friend request & unread DM counts + pending lecturer lobby invites + register Android FCM push token
   useEffect(() => {
     if (!authSession?.accessToken || authSession.user.email.endsWith('@studyhub.local')) return;
     registerDevicePushToken(authSession.accessToken).catch(() => {});
@@ -963,6 +980,9 @@ export default function App() {
         setSocialUnreadMessages(s.unreadMessages || 0);
         setSocialPendingRequests(s.pendingRequests || 0);
       })
+      .catch(() => {});
+    fetchMyLobbyInvitationsApi(authSession.accessToken)
+      .then((list) => setPendingLobbyInvites(list))
       .catch(() => {});
   }, [authSession?.accessToken, authSession?.user.email, socialRefreshTick]);
 
@@ -982,6 +1002,21 @@ export default function App() {
       }
       if (event.type === 'FRIEND_UPDATED') {
         setSocialRefreshTick((t) => t + 1);
+        return;
+      }
+      if (event.type === 'LOBBY_INVITE') {
+        const inv = event.payload as LobbyInvitationDto;
+        if (inv && inv.id) {
+          setPendingLobbyInvites((prev) =>
+            prev.some((x) => x.id === inv.id) ? prev : [inv, ...prev],
+          );
+          showToast(`${inv.lecturerName} is inviting you to ${inv.hallName}!`);
+          showLobbyAlertNotification(
+            `${inv.lecturerName} invited you`,
+            `Join ${inv.hallName}${inv.message ? ` · ${inv.message}` : ''}`,
+            true,
+          );
+        }
         return;
       }
       if (event.type === 'DIRECT_MESSAGE') {
@@ -1187,12 +1222,11 @@ export default function App() {
         ? `LBY-${Math.random().toString(36).slice(2, 7).toUpperCase()}`
         : undefined;
 
-      // When creating a Lecturer lobby on a real backend account, persist to PostgreSQL
+      // When creating a Lecturer lobby (public OR private!) on a real backend account, persist to PostgreSQL
       if (
         wantLecturer &&
         currentSession?.accessToken &&
-        !currentSession.user.email.endsWith('@studyhub.local') &&
-        !payload.isPrivate
+        !currentSession.user.email.endsWith('@studyhub.local')
       ) {
         try {
           const createdRemote = await createHallApi(currentSession.accessToken, {
@@ -1200,14 +1234,25 @@ export default function App() {
             subjectTag: payload.subjectTag,
             assignedStudents: 1,
             maxCapacity: Math.max(5, cap),
+            isPrivate: payload.isPrivate,
           });
           setHalls((prev) =>
             prev.some((h) => h.id === createdRemote.id) ? prev : [createdRemote, ...prev],
           );
+          if (createdRemote.inviteCode) {
+            const up = createdRemote.inviteCode.toUpperCase();
+            setUnlockedInviteCodes((prev) => (prev.includes(up) ? prev : [...prev, up]));
+          }
           setActiveHallId(createdRemote.id);
           return { ok: true, lobby: createdRemote };
-        } catch {
-          // Fall back to local lobby creation if offline
+        } catch (err) {
+          if (payload.isPrivate) {
+            return {
+              ok: false,
+              error: err instanceof Error ? err.message : 'Could not create private lobby on server.',
+            };
+          }
+          // Fall back to local lobby creation only for offline public tests
         }
       }
 
@@ -1237,11 +1282,38 @@ export default function App() {
   );
 
   const handleJoinLobbyByInvite = useCallback(
-    (rawCode: string): { ok: boolean; error?: string } => {
+    async (rawCode: string): Promise<{ ok: boolean; error?: string }> => {
       if (role === 'STAFF') {
         return { ok: false, error: 'Lecturers can only enter the lobby they created.' };
       }
-      const upper = rawCode.trim().toUpperCase();
+      const upper = extractInviteCodeFromInput(rawCode);
+      if (!upper) {
+        return { ok: false, error: 'Enter a valid invite code or paste an invite link.' };
+      }
+      // First try real PostgreSQL backend (auto-adds student to lecturer's permanent roster!)
+      if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+        try {
+          const joined = await joinHallByInviteApi(authSession.accessToken, upper);
+          setHalls((prev) => {
+            const exists = prev.some((h) => h.id === joined.id);
+            return exists
+              ? prev.map((h) => (h.id === joined.id ? { ...h, ...joined } : h))
+              : [joined, ...prev];
+          });
+          setUnlockedInviteCodes((prev) => (prev.includes(upper) ? prev : [...prev, upper]));
+          setActiveHallId(joined.id);
+          return { ok: true };
+        } catch (err) {
+          // Fall through to local match only if it exists locally
+          const localMatch = halls.find((h) => h.inviteCode?.toUpperCase() === upper);
+          if (!localMatch) {
+            return {
+              ok: false,
+              error: err instanceof Error ? err.message : `No lobby found for code "${upper}".`,
+            };
+          }
+        }
+      }
       const match = halls.find((h) => h.inviteCode?.toUpperCase() === upper);
       if (!match) {
         return { ok: false, error: `No lobby found for code "${upper}".` };
@@ -1250,7 +1322,7 @@ export default function App() {
       setActiveHallId(match.id);
       return { ok: true };
     },
-    [halls, role],
+    [authSession?.accessToken, authSession?.user.email, halls, role],
   );
 
   const handleGoogleSignOut = useCallback(async () => {
@@ -2306,31 +2378,141 @@ export default function App() {
     );
   }
 
+  const renderLobbyInviteBanner = () => {
+    const inv = pendingLobbyInvites[0];
+    if (!inv || role === 'STAFF') return null;
+    return (
+      <div
+        style={{
+          position: 'fixed',
+          top: 'calc(14px + env(safe-area-inset-top, 0px))',
+          left: '50%',
+          transform: 'translateX(-50%)',
+          zIndex: 120,
+          width: 'min(420px, 92vw)',
+          background: 'radial-gradient(120% 100% at 0% 0%, #fff3cc 0%, #ffffff 70%)',
+          border: '2px solid #F5AA08',
+          borderRadius: 22,
+          padding: '13px 14px',
+          boxShadow: '0 16px 40px rgba(30, 33, 31, 0.24)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 9,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+          <div
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 12,
+              background: 'rgba(245, 170, 8, 0.2)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+          >
+            <GraduationCap size={19} color="#B87C00" />
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 13.5, fontWeight: 800, color: '#1E211F' }}>
+              {inv.lecturerName} is inviting you to {inv.hallName}
+            </div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: '#5A5D57', marginTop: 2 }}>
+              {inv.batchGroup && inv.batchGroup !== 'General' ? `${inv.batchGroup} batch · ` : ''}
+              {inv.message || 'Tap Join Lobby to enter right now.'}
+            </div>
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            onClick={async () => {
+              setPendingLobbyInvites((prev) => prev.filter((x) => x.id !== inv.id));
+              if (authSession?.accessToken) {
+                respondLobbyInvitationApi(authSession.accessToken, inv.id, false).catch(() => {});
+              }
+            }}
+            style={{
+              flex: 1,
+              border: '1px solid rgba(44,48,46,0.14)',
+              borderRadius: 999,
+              padding: '9px 12px',
+              fontSize: 12.5,
+              fontWeight: 800,
+              background: '#ffffff',
+              color: '#3F4441',
+              cursor: 'pointer',
+            }}
+          >
+            Not now
+          </button>
+          <button
+            onClick={async () => {
+              setPendingLobbyInvites((prev) => prev.filter((x) => x.id !== inv.id));
+              if (!authSession?.accessToken) return;
+              try {
+                const hall = await respondLobbyInvitationApi(authSession.accessToken, inv.id, true);
+                setHalls((prev) =>
+                  prev.some((h) => h.id === hall.id)
+                    ? prev.map((h) => (h.id === hall.id ? { ...h, ...hall } : h))
+                    : [hall, ...prev],
+                );
+                setActiveHallId(hall.id);
+                setEnteredLobby(true);
+                showToast(`Joined ${hall.name}!`);
+              } catch (err) {
+                showToast(err instanceof Error ? err.message : 'Could not join lobby');
+              }
+            }}
+            style={{
+              flex: 1.4,
+              border: 'none',
+              borderRadius: 999,
+              padding: '9px 14px',
+              fontSize: 12.5,
+              fontWeight: 800,
+              background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+              color: '#1E211F',
+              cursor: 'pointer',
+              boxShadow: '0 4px 12px rgba(245, 170, 8, 0.28)',
+            }}
+          >
+            Join Lobby
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   if (!enteredLobby) {
     return (
-      <LobbyHubScreen
-        userId={authSession.user.id}
-        userName={avatarConfig.displayName || authSession.user.displayName || 'Learner'}
-        userRole={role}
-        halls={halls}
-        unlockedInviteCodes={unlockedInviteCodes}
-        onEnterLobby={(hallId) => {
-          const target = halls.find((h) => h.id === hallId);
-          if (role === 'STAFF' && target && !isHallOwnedByMe(target)) {
-            showToast('Lecturers can only enter the lobby they created.');
-            return;
-          }
-          setActiveHallId(hallId);
-          setEnteredLobby(true);
-        }}
-        onCreateLobby={handleCreateLobby}
-        onJoinByInvite={(code) => {
-          const res = handleJoinLobbyByInvite(code);
-          if (res.ok) setEnteredLobby(true);
-          return res;
-        }}
-        onSignOut={handleGoogleSignOut}
-      />
+      <>
+        <LobbyHubScreen
+          userId={authSession.user.id}
+          userName={avatarConfig.displayName || authSession.user.displayName || 'Learner'}
+          userRole={role}
+          halls={halls}
+          unlockedInviteCodes={unlockedInviteCodes}
+          onEnterLobby={(hallId) => {
+            const target = halls.find((h) => h.id === hallId);
+            if (role === 'STAFF' && target && !isHallOwnedByMe(target)) {
+              showToast('Lecturers can only enter the lobby they created.');
+              return;
+            }
+            setActiveHallId(hallId);
+            setEnteredLobby(true);
+          }}
+          onCreateLobby={handleCreateLobby}
+          onJoinByInvite={async (code) => {
+            const res = await handleJoinLobbyByInvite(code);
+            if (res.ok) setEnteredLobby(true);
+            return res;
+          }}
+          onSignOut={handleGoogleSignOut}
+        />
+        {renderLobbyInviteBanner()}
+      </>
     );
   }
 
@@ -3970,6 +4152,7 @@ export default function App() {
           </div>
         </div>
       )}
+      {renderLobbyInviteBanner()}
       {/* In-app Permanent Account Deletion Confirmation Modal (Google Play Requirement) */}
       {showDeleteAccountModal && (
         <div

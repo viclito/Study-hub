@@ -26,7 +26,14 @@ class StudyHallServiceTest {
         StudyHallRepository halls = mock(StudyHallRepository.class);
         UserRepository users = mock(UserRepository.class);
         SimpMessagingTemplate broker = mock(SimpMessagingTemplate.class);
-        StudyHallService service = new StudyHallService(halls, mock(LobbyMemberRepository.class), users, broker);
+        StudyHallService service = new StudyHallService(
+                halls,
+                mock(LobbyMemberRepository.class),
+                mock(LobbyInvitationRepository.class),
+                users,
+                broker,
+                mock(com.studyhub.push.FirebasePushService.class)
+        );
 
         UUID studentId = UUID.randomUUID();
         UserEntity student = new UserEntity(studentId, "sub-s", "s@study.dev", "Student", null);
@@ -45,7 +52,14 @@ class StudyHallServiceTest {
         StudyHallRepository halls = mock(StudyHallRepository.class);
         UserRepository users = mock(UserRepository.class);
         SimpMessagingTemplate broker = mock(SimpMessagingTemplate.class);
-        StudyHallService service = new StudyHallService(halls, mock(LobbyMemberRepository.class), users, broker);
+        StudyHallService service = new StudyHallService(
+                halls,
+                mock(LobbyMemberRepository.class),
+                mock(LobbyInvitationRepository.class),
+                users,
+                broker,
+                mock(com.studyhub.push.FirebasePushService.class)
+        );
 
         UUID staffId = UUID.randomUUID();
         UserEntity staff = new UserEntity(staffId, "sub-l", "prof@study.dev", "Prof. Rao", null);
@@ -78,7 +92,14 @@ class StudyHallServiceTest {
         StudyHallRepository halls = mock(StudyHallRepository.class);
         UserRepository users = mock(UserRepository.class);
         SimpMessagingTemplate broker = mock(SimpMessagingTemplate.class);
-        StudyHallService service = new StudyHallService(halls, mock(LobbyMemberRepository.class), users, broker);
+        StudyHallService service = new StudyHallService(
+                halls,
+                mock(LobbyMemberRepository.class),
+                mock(LobbyInvitationRepository.class),
+                users,
+                broker,
+                mock(com.studyhub.push.FirebasePushService.class)
+        );
 
         UUID staffId = UUID.randomUUID();
         UserEntity staff = new UserEntity(staffId, "sub-l2", "lead@study.dev", "Dr. Nair", null);
@@ -103,7 +124,14 @@ class StudyHallServiceTest {
         StudyHallRepository halls = mock(StudyHallRepository.class);
         UserRepository users = mock(UserRepository.class);
         SimpMessagingTemplate broker = mock(SimpMessagingTemplate.class);
-        StudyHallService service = new StudyHallService(halls, mock(LobbyMemberRepository.class), users, broker);
+        StudyHallService service = new StudyHallService(
+                halls,
+                mock(LobbyMemberRepository.class),
+                mock(LobbyInvitationRepository.class),
+                users,
+                broker,
+                mock(com.studyhub.push.FirebasePushService.class)
+        );
 
         UUID staffId = UUID.randomUUID();
         UUID hallId = UUID.randomUUID();

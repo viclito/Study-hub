@@ -29,7 +29,8 @@ public class StudyHallController {
             Integer assignedStudents,
             Integer maxCapacity,
             String announcement,
-            Boolean examMode
+            Boolean examMode,
+            Boolean isPrivate
     ) {}
 
     public record UpdateHallRequest(
@@ -40,12 +41,17 @@ public class StudyHallController {
             String announcement,
             Boolean allowStudentGroups,
             Boolean voiceEnabled,
-            Integer maxCapacity
+            Integer maxCapacity,
+            Boolean isPrivate
     ) {}
 
+    public record JoinByInviteRequest(String inviteCode) {}
+
     @GetMapping("/active")
-    public List<StudyHallService.HallDto> listActive() {
-        return hallService.listActive();
+    public List<StudyHallService.HallDto> listActive(
+            @AuthenticationPrincipal AuthenticatedUser principal
+    ) {
+        return hallService.listActiveForUser(principal != null ? principal.userId() : null);
     }
 
     @PostMapping
@@ -60,7 +66,19 @@ public class StudyHallController {
                 req.assignedStudents() == null ? 0 : req.assignedStudents(),
                 req.maxCapacity() == null ? 50 : req.maxCapacity(),
                 req.announcement(),
-                Boolean.TRUE.equals(req.examMode())
+                Boolean.TRUE.equals(req.examMode()),
+                Boolean.TRUE.equals(req.isPrivate())
+        );
+    }
+
+    @PostMapping("/join-by-invite")
+    public StudyHallService.HallDto joinByInvite(
+            @AuthenticationPrincipal AuthenticatedUser principal,
+            @RequestBody JoinByInviteRequest req
+    ) {
+        return hallService.joinByInvite(
+                principal.userId(),
+                req == null ? null : req.inviteCode()
         );
     }
 
@@ -80,7 +98,8 @@ public class StudyHallController {
                 req.announcement(),
                 req.allowStudentGroups(),
                 req.voiceEnabled(),
-                req.maxCapacity()
+                req.maxCapacity(),
+                req.isPrivate()
         );
     }
 
@@ -109,5 +128,61 @@ public class StudyHallController {
             @PathVariable UUID id
     ) {
         return hallService.listMembersForOwner(principal.userId(), id);
+    }
+
+    public record UpdateMemberGroupRequest(String batchGroup) {}
+
+    @PatchMapping("/{id}/members/{studentId}/group")
+    public StudyHallService.LobbyMemberDto updateMemberGroup(
+            @AuthenticationPrincipal AuthenticatedUser principal,
+            @PathVariable UUID id,
+            @PathVariable UUID studentId,
+            @RequestBody UpdateMemberGroupRequest req
+    ) {
+        return hallService.updateMemberBatchGroup(
+                principal.userId(),
+                id,
+                studentId,
+                req == null ? "General" : req.batchGroup()
+        );
+    }
+
+    public record SendInvitationRequest(UUID studentId, String batchGroup, String message) {}
+
+    @PostMapping("/{id}/invitations")
+    public java.util.Map<String, Object> sendInvitations(
+            @AuthenticationPrincipal AuthenticatedUser principal,
+            @PathVariable UUID id,
+            @RequestBody(required = false) SendInvitationRequest req
+    ) {
+        return hallService.sendInvitations(
+                principal.userId(),
+                id,
+                req == null ? null : req.studentId(),
+                req == null ? null : req.batchGroup(),
+                req == null ? null : req.message()
+        );
+    }
+
+    @GetMapping("/invitations/mine")
+    public List<StudyHallService.LobbyInvitationDto> listMyInvitations(
+            @AuthenticationPrincipal AuthenticatedUser principal
+    ) {
+        return hallService.listMyPendingInvitations(principal.userId());
+    }
+
+    public record RespondInvitationRequest(Boolean accept) {}
+
+    @PostMapping("/invitations/{invitationId}/respond")
+    public StudyHallService.HallDto respondToInvitation(
+            @AuthenticationPrincipal AuthenticatedUser principal,
+            @PathVariable UUID invitationId,
+            @RequestBody(required = false) RespondInvitationRequest req
+    ) {
+        return hallService.respondToInvitation(
+                principal.userId(),
+                invitationId,
+                req == null || Boolean.TRUE.equals(req.accept())
+        );
     }
 }

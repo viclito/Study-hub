@@ -49,6 +49,8 @@ export interface HallDto {
   announcement: string;
   allowStudentGroups: boolean;
   voiceEnabled: boolean;
+  isPrivate?: boolean;
+  inviteCode?: string | null;
   status: string;
 }
 
@@ -249,7 +251,13 @@ export async function fetchActiveHalls(token: string): Promise<HallSettings[]> {
 
 export async function createHallApi(
   token: string,
-  payload: { name: string; subjectTag: string; assignedStudents: number; maxCapacity: number },
+  payload: {
+    name: string;
+    subjectTag: string;
+    assignedStudents: number;
+    maxCapacity: number;
+    isPrivate?: boolean;
+  },
 ): Promise<HallSettings> {
   const res = await fetch(`${API_BASE}/api/halls`, {
     method: 'POST',
@@ -259,8 +267,38 @@ export async function createHallApi(
     },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error(`Create hall failed (${res.status})`);
+  if (!res.ok) throw new Error(await readErrorMessage(res, `Create hall failed (${res.status})`));
   return dtoToHallSettings(await res.json());
+}
+
+export async function joinHallByInviteApi(
+  token: string,
+  inviteCode: string,
+): Promise<HallSettings> {
+  const res = await fetch(`${API_BASE}/api/halls/join-by-invite`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ inviteCode }),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, 'Invite code not found'));
+  return dtoToHallSettings(await res.json());
+}
+
+export function buildPublicInviteLink(code: string): string {
+  return `https://studyhub-backend-2qj8.onrender.com/join/${encodeURIComponent(code.trim().toUpperCase())}`;
+}
+
+export function extractInviteCodeFromInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const joinMatch = trimmed.match(/\/join\/([A-Za-z0-9_-]+)/i);
+  if (joinMatch) return joinMatch[1].toUpperCase();
+  const paramMatch = trimmed.match(/[?&]lobby=([A-Za-z0-9_-]+)/i);
+  if (paramMatch) return paramMatch[1].toUpperCase();
+  return trimmed.toUpperCase();
 }
 
 export async function updateHallApi(
@@ -283,6 +321,7 @@ export async function updateHallApi(
       announcement: patch.announcement,
       allowStudentGroups: patch.allowStudentGroups,
       voiceEnabled: patch.voiceEnabled,
+      isPrivate: patch.isPrivate,
     }),
   });
   if (!res.ok) throw new Error(`Update hall failed (${res.status})`);
@@ -301,8 +340,82 @@ export interface LobbyMemberDto {
   displayName: string;
   email: string;
   lastZone: string;
+  batchGroup: string;
   firstJoinedAt: number;
   lastSeenAt: number;
+}
+
+export interface LobbyInvitationDto {
+  id: string;
+  hallId: string;
+  hallName: string;
+  subjectTag: string;
+  lecturerId: string;
+  lecturerName: string;
+  batchGroup: string;
+  message: string;
+  status: string;
+  createdAt: number;
+}
+
+export async function updateMemberBatchGroupApi(
+  token: string,
+  hallId: string,
+  studentId: string,
+  batchGroup: string,
+): Promise<LobbyMemberDto> {
+  const res = await fetch(`${API_BASE}/api/halls/${hallId}/members/${studentId}/group`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ batchGroup }),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, 'Could not update batch group'));
+  return res.json();
+}
+
+export async function sendLobbyInvitationsApi(
+  token: string,
+  hallId: string,
+  payload: { studentId?: string; batchGroup?: string; message?: string },
+): Promise<{ sentCount: number }> {
+  const res = await fetch(`${API_BASE}/api/halls/${hallId}/invitations`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, 'Could not send invite'));
+  return res.json();
+}
+
+export async function fetchMyLobbyInvitationsApi(token: string): Promise<LobbyInvitationDto[]> {
+  const res = await fetch(`${API_BASE}/api/halls/invitations/mine`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return [];
+  return res.json();
+}
+
+export async function respondLobbyInvitationApi(
+  token: string,
+  invitationId: string,
+  accept: boolean,
+): Promise<HallSettings> {
+  const res = await fetch(`${API_BASE}/api/halls/invitations/${invitationId}/respond`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ accept }),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, 'Could not respond to invite'));
+  return dtoToHallSettings(await res.json());
 }
 
 export async function recordLobbyJoinApi(
@@ -385,6 +498,8 @@ export function dtoToHallSettings(dto: HallDto): HallSettings {
     announcement: dto.announcement || '',
     allowStudentGroups: Boolean(dto.allowStudentGroups),
     voiceEnabled: Boolean(dto.voiceEnabled),
+    isPrivate: Boolean(dto.isPrivate),
+    inviteCode: dto.inviteCode ?? undefined,
   };
 }
 

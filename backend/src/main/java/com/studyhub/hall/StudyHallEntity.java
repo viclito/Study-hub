@@ -43,6 +43,12 @@ public class StudyHallEntity {
     @Column(name = "voice_enabled", nullable = false)
     private boolean voiceEnabled = true;
 
+    @Column(name = "is_private", nullable = false)
+    private boolean isPrivate = false;
+
+    @Column(name = "invite_code", unique = true, length = 24)
+    private String inviteCode;
+
     @Column(nullable = false, length = 24)
     private String status = "ACTIVE";
 
@@ -93,6 +99,10 @@ public class StudyHallEntity {
     public void setAllowStudentGroups(boolean allowStudentGroups) { this.allowStudentGroups = allowStudentGroups; }
     public boolean isVoiceEnabled() { return voiceEnabled; }
     public void setVoiceEnabled(boolean voiceEnabled) { this.voiceEnabled = voiceEnabled; }
+    public boolean isPrivate() { return isPrivate; }
+    public void setPrivate(boolean isPrivate) { this.isPrivate = isPrivate; }
+    public String getInviteCode() { return inviteCode; }
+    public void setInviteCode(String inviteCode) { this.inviteCode = inviteCode; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public Instant getCreatedAt() { return createdAt; }

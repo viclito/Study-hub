@@ -1,14 +1,24 @@
 package com.studyhub.config;
 
+import com.studyhub.hall.StudyHallEntity;
+import com.studyhub.hall.StudyHallService;
+import java.util.Optional;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Publicly accessible Google Play compliance pages served over HTTPS from the production backend.
+ * Publicly accessible Google Play compliance pages & shareable lobby invite pages served over HTTPS.
  */
 @RestController
 public class PublicPolicyController {
+
+    private final StudyHallService hallService;
+
+    public PublicPolicyController(StudyHallService hallService) {
+        this.hallService = hallService;
+    }
 
     private static final String BASE_STYLES = """
             * { box-sizing: border-box; }
@@ -152,5 +162,80 @@ public class PublicPolicyController {
                 </body>
                 </html>
                 """.replace("{{STYLES}}", BASE_STYLES);
+    }
+
+    @GetMapping(value = "/join/{code}", produces = MediaType.TEXT_HTML_VALUE)
+    public String joinLobbyPage(@PathVariable String code) {
+        Optional<StudyHallEntity> found = hallService.findActiveByInviteCode(code);
+        String cleanCode = StudyHallService.extractInviteCode(code);
+        if (found.isEmpty()) {
+            return """
+                    <!doctype html>
+                    <html lang="en">
+                    <head>
+                      <meta charset="utf-8" />
+                      <meta name="viewport" content="width=device-width, initial-scale=1" />
+                      <title>Invite Not Found — bervic Study Center</title>
+                      <style>{{STYLES}}</style>
+                    </head>
+                    <body>
+                      <main class="card" style="text-align:center;">
+                        <span class="pill">bervic Study Center</span>
+                        <h1>Invite Link Expired or Invalid</h1>
+                        <p>No active private lobby matches code <strong>{{CODE}}</strong>. Ask your lecturer for a fresh invite link.</p>
+                      </main>
+                    </body>
+                    </html>
+                    """
+                    .replace("{{STYLES}}", BASE_STYLES)
+                    .replace("{{CODE}}", escapeHtml(cleanCode));
+        }
+
+        StudyHallEntity hall = found.get();
+        String deepLink = "bervic://join/" + escapeHtml(hall.getInviteCode());
+        return """
+                <!doctype html>
+                <html lang="en">
+                <head>
+                  <meta charset="utf-8" />
+                  <meta name="viewport" content="width=device-width, initial-scale=1" />
+                  <title>Join {{NAME}} — bervic Study Center</title>
+                  <style>{{STYLES}}</style>
+                </head>
+                <body>
+                  <main class="card" style="text-align:center;">
+                    <span class="pill">bervic Study Center · Private Lobby</span>
+                    <h1>{{NAME}}</h1>
+                    <p class="sub">{{SUBJECT}} &middot; Up to {{CAP}} learners</p>
+                    <div class="warn" style="text-align:center;">
+                      <div style="font-size:12px;color:#73766E;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;">Invite Code</div>
+                      <div style="font-size:26px;font-weight:800;letter-spacing:0.06em;margin-top:4px;color:#1E211F;">{{CODE}}</div>
+                    </div>
+                    <p>Open the <strong>bervic Study Center</strong> app, tap <strong>Invite</strong> on the Lobby screen, and paste this code (or tap the button below on Android).</p>
+                    <p style="margin-top:20px;">
+                      <a href="{{DEEP_LINK}}" class="pill" style="padding:12px 26px;font-size:15px;">Open in bervic App</a>
+                    </p>
+                    <p style="margin-top:12px;">
+                      <button type="button" onclick="navigator.clipboard && navigator.clipboard.writeText('{{CODE}}'); this.textContent='Copied {{CODE}}!';" style="border:1px solid rgba(44,48,46,0.16);background:#fff;color:#1E211F;border-radius:999px;padding:10px 20px;font-weight:700;cursor:pointer;">Copy Invite Code</button>
+                    </p>
+                  </main>
+                </body>
+                </html>
+                """
+                .replace("{{STYLES}}", BASE_STYLES)
+                .replace("{{NAME}}", escapeHtml(hall.getName()))
+                .replace("{{SUBJECT}}", escapeHtml(hall.getSubjectTag()))
+                .replace("{{CAP}}", String.valueOf(hall.getMaxCapacity()))
+                .replace("{{CODE}}", escapeHtml(hall.getInviteCode()))
+                .replace("{{DEEP_LINK}}", deepLink);
+    }
+
+    private static String escapeHtml(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
     }
 }

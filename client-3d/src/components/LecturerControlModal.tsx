@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
   Bell,
+  Copy,
+  Globe,
   GraduationCap,
+  Link2,
   Lock,
   Megaphone,
   Mic,
@@ -9,12 +12,20 @@ import {
   Plus,
   RefreshCw,
   Send,
+  Share2,
   Trash2,
   Users,
   VolumeX,
   X,
 } from 'lucide-react';
-import { fetchLobbyMembersApi, LivePeerState, LobbyMemberDto } from '../net/studyHubNet';
+import {
+  buildPublicInviteLink,
+  fetchLobbyMembersApi,
+  LivePeerState,
+  LobbyMemberDto,
+  sendLobbyInvitationsApi,
+  updateMemberBatchGroupApi,
+} from '../net/studyHubNet';
 import { isLobbyNameTaken, suggestAlternativeLobbyNames } from '../world/lobbyNameHelper';
 import { HallSettings, RoomGroupSession, UserRole, ZONE_META, ZoneType } from '../world/types';
 
@@ -115,6 +126,12 @@ export function LecturerControlModal({
   const [roster, setRoster] = useState<LobbyMemberDto[]>([]);
   const [rosterLoading, setRosterLoading] = useState(false);
   const [studentSearch, setStudentSearch] = useState('');
+  const [selectedBatch, setSelectedBatch] = useState<string>('ALL');
+  const [customBatch, setCustomBatch] = useState<string>('');
+  const [inviteStatus, setInviteStatus] = useState<string | null>(null);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+
+  const PRESET_BATCHES = ['General', 'Banking', 'SSC', 'Railways', 'TNPSC', 'UPSC'];
 
   const [newTitle, setNewTitle] = useState('');
   const [newKind, setNewKind] = useState<'MEETING' | 'CO_STUDY'>('MEETING');
@@ -154,6 +171,7 @@ export function LecturerControlModal({
     displayName: string;
     email: string;
     zone: string;
+    batchGroup: string;
     online: boolean;
     lastSeenAt: number;
     peerObj: LivePeerState;
@@ -167,6 +185,7 @@ export function LecturerControlModal({
       displayName: p.displayName,
       email: dbMatch?.email ?? '',
       zone: p.zone,
+      batchGroup: dbMatch?.batchGroup || 'General',
       online: true,
       lastSeenAt: p.lastSeenMs,
       peerObj: p,
@@ -179,6 +198,7 @@ export function LecturerControlModal({
       displayName: r.displayName,
       email: r.email,
       zone: r.lastZone || 'LOBBY',
+      batchGroup: r.batchGroup || 'General',
       online: false,
       lastSeenAt: r.lastSeenAt,
       peerObj: {
@@ -195,14 +215,27 @@ export function LecturerControlModal({
       },
     });
   }
+  const availableBatches = Array.from(
+    new Set([
+      ...PRESET_BATCHES,
+      ...mergedStudents.map((s) => s.batchGroup).filter(Boolean),
+    ]),
+  );
+  const batchFiltered =
+    selectedBatch === 'ALL'
+      ? mergedStudents
+      : mergedStudents.filter(
+          (s) => (s.batchGroup || 'General').toLowerCase() === selectedBatch.toLowerCase(),
+        );
   const q = studentSearch.trim().toLowerCase();
   const filteredStudents = q
-    ? mergedStudents.filter(
+    ? batchFiltered.filter(
         (s) =>
           s.displayName.toLowerCase().includes(q) ||
-          s.email.toLowerCase().includes(q),
+          s.email.toLowerCase().includes(q) ||
+          s.batchGroup.toLowerCase().includes(q),
       )
-    : mergedStudents;
+    : batchFiltered;
   const onlineCount = mergedStudents.filter((s) => s.online).length;
   const nameTaken = isLobbyNameTaken(newHallName, halls);
   const nameSuggestions = nameTaken ? suggestAlternativeLobbyNames(newHallName, halls) : [];
@@ -543,7 +576,108 @@ export function LecturerControlModal({
                     >
                       <Users size={13} /> Groups
                     </button>
+                    <button
+                      onClick={() => onUpdateHall(myHall.id, { isPrivate: !myHall.isPrivate })}
+                      style={{
+                        border: myHall.isPrivate ? '1.5px solid #D98245' : '1px solid rgba(44,48,46,0.1)',
+                        borderRadius: 999,
+                        padding: '8px 6px',
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        background: myHall.isPrivate ? 'rgba(217,130,69,0.14)' : '#F7F6F1',
+                        color: myHall.isPrivate ? '#B25A1E' : '#3F4441',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 4,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {myHall.isPrivate ? <Lock size={13} /> : <Globe size={13} />}
+                      {myHall.isPrivate ? 'Private' : 'Public'}
+                    </button>
                   </div>
+
+                  {/* Private Lobby Invite Link & Code */}
+                  {myHall.isPrivate && myHall.inviteCode && (
+                    <div
+                      style={{
+                        background: '#FFF9E6',
+                        border: '1px solid rgba(245,170,8,0.4)',
+                        borderRadius: 14,
+                        padding: '10px 11px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 7,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                        <span style={{ fontSize: 11.5, fontWeight: 800, color: '#8A5D00', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <Link2 size={13} /> Invite Code: {myHall.inviteCode}
+                        </span>
+                        <span style={{ fontSize: 10, fontWeight: 700, color: '#73766E' }}>
+                          Saved to roster on join
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const url = buildPublicInviteLink(myHall.inviteCode!);
+                            try {
+                              await navigator.clipboard.writeText(url);
+                            } catch {
+                              // Ignore clipboard errors
+                            }
+                            setCopiedInvite(true);
+                            window.setTimeout(() => setCopiedInvite(false), 1800);
+                          }}
+                          style={{
+                            flex: 1,
+                            border: '1px solid rgba(245,170,8,0.45)',
+                            background: '#fff',
+                            color: '#1E211F',
+                            borderRadius: 999,
+                            padding: '7px 10px',
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 5,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <Copy size={12} /> {copiedInvite ? 'Link Copied!' : 'Copy Invite Link'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const url = buildPublicInviteLink(myHall.inviteCode!);
+                            const text = `Join my private study lobby "${myHall.name}" on bervic Study Center!\nCode: ${myHall.inviteCode}\n${url}`;
+                            if (navigator.share) {
+                              try {
+                                await navigator.share({ title: myHall.name, text, url });
+                              } catch {
+                                // Cancelled
+                              }
+                            } else {
+                              try {
+                                await navigator.clipboard.writeText(text);
+                              } catch {
+                                // Ignore
+                              }
+                              setCopiedInvite(true);
+                              window.setTimeout(() => setCopiedInvite(false), 1800);
+                            }
+                          }}
+                          style={{ ...AMBER_BTN, padding: '7px 12px', fontSize: 11.5, flexShrink: 0 }}
+                        >
+                          <Share2 size={12} /> Share
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Announcement */}
                   <div style={{ display: 'flex', gap: 7 }}>
@@ -642,78 +776,235 @@ export function LecturerControlModal({
                     <RefreshCw size={11} /> Refresh
                   </button>
                 </div>
+
+                {/* Batch / Section Filter Chips + One-Tap Batch Invite */}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  {['ALL', ...availableBatches].map((batch) => {
+                    const active = selectedBatch.toLowerCase() === batch.toLowerCase();
+                    const count =
+                      batch === 'ALL'
+                        ? mergedStudents.length
+                        : mergedStudents.filter(
+                            (s) => s.batchGroup.toLowerCase() === batch.toLowerCase(),
+                          ).length;
+                    if (batch !== 'ALL' && count === 0 && !PRESET_BATCHES.includes(batch)) return null;
+                    return (
+                      <button
+                        key={batch}
+                        type="button"
+                        onClick={() => setSelectedBatch(batch)}
+                        style={{
+                          border: active ? '1.5px solid #F5AA08' : '1px solid rgba(44,48,46,0.1)',
+                          background: active ? 'rgba(245,170,8,0.2)' : '#F8F7F2',
+                          color: active ? '#8A5D00' : '#4F524C',
+                          borderRadius: 999,
+                          padding: '4px 10px',
+                          fontSize: 10.5,
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {batch === 'ALL' ? 'All' : batch} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {batchFiltered.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!accessToken || !/^[0-9a-f-]{36}$/i.test(myHall.id)) return;
+                      try {
+                        const res = await sendLobbyInvitationsApi(accessToken, myHall.id, {
+                          batchGroup: selectedBatch === 'ALL' ? undefined : selectedBatch,
+                          message: callNote.trim() || undefined,
+                        });
+                        setInviteStatus(
+                          `Invited ${res.sentCount} student${res.sentCount === 1 ? '' : 's'} — popup sent!`,
+                        );
+                        window.setTimeout(() => setInviteStatus(null), 2600);
+                      } catch (err) {
+                        setInviteStatus(err instanceof Error ? err.message : 'Invite failed');
+                      }
+                    }}
+                    style={{ ...AMBER_BTN, padding: '8px 12px', fontSize: 12 }}
+                  >
+                    <Send size={13} /> Invite{' '}
+                    {selectedBatch === 'ALL'
+                      ? `All Students (${batchFiltered.length})`
+                      : `${selectedBatch} Batch (${batchFiltered.length})`}
+                  </button>
+                )}
+
+                {inviteStatus && (
+                  <div style={{ fontSize: 11.5, fontWeight: 700, color: '#4E7C57', textAlign: 'center' }}>
+                    {inviteStatus}
+                  </div>
+                )}
+
                 {mergedStudents.length > 3 && (
                   <input
                     value={studentSearch}
                     onChange={(e) => setStudentSearch(e.target.value)}
-                    placeholder="Filter students by name..."
+                    placeholder="Filter students by name or batch..."
                     style={PILL_INPUT}
                   />
                 )}
-                <input
-                  value={callNote}
-                  onChange={(e) => setCallNote(e.target.value)}
-                  placeholder="Optional call note (default: come to lobby & speak)"
-                  style={PILL_INPUT}
-                />
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    value={callNote}
+                    onChange={(e) => setCallNote(e.target.value)}
+                    placeholder="Optional note for invite / call"
+                    style={{ ...PILL_INPUT, flex: 1 }}
+                  />
+                  <input
+                    value={customBatch}
+                    onChange={(e) => setCustomBatch(e.target.value)}
+                    placeholder="+ Batch name"
+                    style={{ ...PILL_INPUT, width: 108, flex: 'none' }}
+                  />
+                </div>
                 {rosterLoading && mergedStudents.length === 0 ? (
                   <div style={{ fontSize: 12, color: '#73766E', fontWeight: 600, textAlign: 'center', padding: '8px 4px' }}>
                     Loading students...
                   </div>
                 ) : filteredStudents.length === 0 ? (
                   <div style={{ fontSize: 12, color: '#73766E', fontWeight: 600, textAlign: 'center', padding: '8px 4px' }}>
-                    {q ? 'No matching students.' : 'No students have joined your lobby yet.'}
+                    {q
+                      ? 'No matching students.'
+                      : 'Students who join via your invite link are automatically saved here for one-tap invites.'}
                   </div>
                 ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 240, overflowY: 'auto' }}>
-                    {filteredStudents.map((st) => (
-                      <div
-                        key={st.userId}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 8,
-                          background: '#F8F7F2',
-                          borderRadius: 14,
-                          padding: '8px 10px',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                          <span
-                            style={{
-                              width: 9,
-                              height: 9,
-                              borderRadius: '50%',
-                              background: st.online ? '#4E9A57' : '#B5B8B1',
-                              flexShrink: 0,
-                            }}
-                          />
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: 12.5, fontWeight: 800, color: '#1E211F', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {st.displayName}
-                            </div>
-                            <div style={{ fontSize: 10.5, fontWeight: 600, color: '#6B6E6B', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {st.online
-                                ? `Online · ${ZONE_META[st.zone as ZoneType]?.shortLabel ?? st.zone}`
-                                : `Offline · Last: ${ZONE_META[st.zone as ZoneType]?.shortLabel ?? st.zone}`}
-                              {st.email ? ` · ${st.email}` : ''}
-                            </div>
-                          </div>
-                        </div>
-                        <button
-                          onClick={() => onCallStudentToSpeak(myHall.id, st.peerObj, callNote.trim() || undefined)}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 280, overflowY: 'auto' }}>
+                    {filteredStudents.map((st) => {
+                      const rowBatches = customBatch.trim()
+                        ? Array.from(new Set([...availableBatches, customBatch.trim()]))
+                        : availableBatches;
+                      return (
+                        <div
+                          key={st.userId}
                           style={{
-                            ...AMBER_BTN,
-                            padding: '6px 12px',
-                            fontSize: 11.5,
-                            flexShrink: 0,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 6,
+                            background: '#F8F7F2',
+                            borderRadius: 14,
+                            padding: '8px 10px',
                           }}
                         >
-                          <Mic size={12} /> Call
-                        </button>
-                      </div>
-                    ))}
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                              <span
+                                style={{
+                                  width: 9,
+                                  height: 9,
+                                  borderRadius: '50%',
+                                  background: st.online ? '#4E9A57' : '#B5B8B1',
+                                  flexShrink: 0,
+                                }}
+                              />
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontSize: 12.5, fontWeight: 800, color: '#1E211F', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {st.displayName}
+                                </div>
+                                <div style={{ fontSize: 10.5, fontWeight: 600, color: '#6B6E6B', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {st.online
+                                    ? `Online · ${ZONE_META[st.zone as ZoneType]?.shortLabel ?? st.zone}`
+                                    : `Offline · Last: ${ZONE_META[st.zone as ZoneType]?.shortLabel ?? st.zone}`}
+                                </div>
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+                              <button
+                                onClick={async () => {
+                                  if (!accessToken || !/^[0-9a-f-]{36}$/i.test(myHall.id)) return;
+                                  try {
+                                    await sendLobbyInvitationsApi(accessToken, myHall.id, {
+                                      studentId: st.userId,
+                                      message: callNote.trim() || undefined,
+                                    });
+                                    setInviteStatus(`Invited ${st.displayName} to ${myHall.name}!`);
+                                    window.setTimeout(() => setInviteStatus(null), 2400);
+                                  } catch (err) {
+                                    setInviteStatus(err instanceof Error ? err.message : 'Invite failed');
+                                  }
+                                }}
+                                title="Send in-app lobby invite (no link needed)"
+                                style={{
+                                  border: '1px solid rgba(93,138,102,0.4)',
+                                  background: 'rgba(93,138,102,0.14)',
+                                  color: '#4E7C57',
+                                  borderRadius: 999,
+                                  padding: '5px 9px',
+                                  fontSize: 11,
+                                  fontWeight: 800,
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 3,
+                                }}
+                              >
+                                <Send size={11} /> Invite
+                              </button>
+                              <button
+                                onClick={() => onCallStudentToSpeak(myHall.id, st.peerObj, callNote.trim() || undefined)}
+                                style={{
+                                  ...AMBER_BTN,
+                                  padding: '5px 10px',
+                                  fontSize: 11,
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <Mic size={11} /> Call
+                              </button>
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <span style={{ fontSize: 10.5, fontWeight: 700, color: '#73766E' }}>Section:</span>
+                            <select
+                              value={st.batchGroup}
+                              onChange={async (e) => {
+                                const nextGroup = e.target.value;
+                                if (!accessToken || !/^[0-9a-f-]{36}$/i.test(myHall.id)) return;
+                                try {
+                                  const updated = await updateMemberBatchGroupApi(
+                                    accessToken,
+                                    myHall.id,
+                                    st.userId,
+                                    nextGroup,
+                                  );
+                                  setRoster((prev) =>
+                                    prev.map((r) => (r.userId === st.userId ? updated : r)),
+                                  );
+                                  if (customBatch.trim() && nextGroup === customBatch.trim()) {
+                                    setCustomBatch('');
+                                  }
+                                } catch {
+                                  // Ignore
+                                }
+                              }}
+                              style={{
+                                border: '1px solid rgba(44,48,46,0.12)',
+                                background: '#fff',
+                                color: '#1E211F',
+                                borderRadius: 999,
+                                padding: '2px 8px',
+                                fontSize: 11,
+                                fontWeight: 700,
+                                outline: 'none',
+                              }}
+                            >
+                              {rowBatches.map((b) => (
+                                <option key={b} value={b}>
+                                  {b}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

@@ -71,7 +71,7 @@ export interface FriendCallResponseEvent {
 }
 
 export interface SocialEventMessage {
-  type: 'FRIEND_REQUEST' | 'FRIEND_UPDATED' | 'DIRECT_MESSAGE' | 'CALL_RING' | 'CALL_RESPONSE';
+  type: 'FRIEND_REQUEST' | 'FRIEND_UPDATED' | 'DIRECT_MESSAGE' | 'CALL_RING' | 'CALL_RESPONSE' | 'LOBBY_INVITE';
   payload: unknown;
   timestamp: number;
 }

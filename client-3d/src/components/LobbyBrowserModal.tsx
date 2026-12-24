@@ -19,16 +19,12 @@ interface LobbyBrowserModalProps {
     createAsRole: UserRole;
     lecturerCode?: string;
   }) => Promise<{ ok: boolean; lobby?: HallSettings; error?: string }>;
-  onJoinByInvite: (code: string) => { ok: boolean; error?: string };
+  onJoinByInvite: (code: string) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
   onClose: () => void;
 }
 
 function buildInviteLink(code: string): string {
-  const origin =
-    typeof window !== 'undefined' && window.location.origin.startsWith('http') && !window.location.origin.includes('localhost')
-      ? window.location.origin
-      : 'https://studyhub-backend-2qj8.onrender.com';
-  return `${origin}/?lobby=${encodeURIComponent(code)}`;
+  return `https://studyhub-backend-2qj8.onrender.com/join/${encodeURIComponent(code.trim().toUpperCase())}`;
 }
 
 async function copyTextSafe(text: string): Promise<void> {
@@ -138,16 +134,20 @@ export function LobbyBrowserModal({
     }
   };
 
-  const handleJoin = () => {
+  const handleJoin = async () => {
     setJoinError(null);
     let raw = inviteInput.trim();
-    const match = raw.match(/[?&]lobby=([A-Za-z0-9_-]+)/i);
-    if (match) raw = match[1];
+    const joinMatch = raw.match(/\/join\/([A-Za-z0-9_-]+)/i);
+    if (joinMatch) raw = joinMatch[1];
+    else {
+      const match = raw.match(/[?&]lobby=([A-Za-z0-9_-]+)/i);
+      if (match) raw = match[1];
+    }
     if (!raw) {
       setJoinError('Enter an invite code or paste an invite link.');
       return;
     }
-    const res = onJoinByInvite(raw);
+    const res = await onJoinByInvite(raw);
     if (!res.ok) {
       setJoinError(res.error ?? 'Lobby invite code not found.');
       return;
