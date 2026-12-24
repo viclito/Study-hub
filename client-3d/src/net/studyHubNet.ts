@@ -228,6 +228,16 @@ export async function loginGuestSession(
   return res.json();
 }
 
+export async function deleteMyAccountApi(token: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/auth/me`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, 'Could not delete account'));
+  }
+}
+
 export async function fetchActiveHalls(token: string): Promise<HallSettings[]> {
   const res = await fetch(`${API_BASE}/api/halls/active`, {
     headers: { Authorization: `Bearer ${token}` },

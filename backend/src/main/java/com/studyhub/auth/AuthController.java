@@ -201,6 +201,15 @@ public class AuthController {
         return new AuthResponse(jwtTokenService.issueToken(user), UserSummary.from(user));
     }
 
+    @org.springframework.web.bind.annotation.DeleteMapping("/me")
+    @Transactional
+    public Map<String, Object> deleteMyAccount(@AuthenticationPrincipal AuthenticatedUser principal) {
+        UserEntity user = userRepository.findById(principal.userId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        userRepository.delete(user);
+        return Map.of("deleted", true);
+    }
+
     private UserRole resolveRequestedRole(String requestedRole, String suppliedCode) {
         if ("STAFF".equalsIgnoreCase(requestedRole) || "LECTURER".equalsIgnoreCase(requestedRole)) {
             if (!lecturerCode.isBlank()) {

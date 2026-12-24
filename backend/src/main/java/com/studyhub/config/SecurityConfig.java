@@ -39,6 +39,7 @@ public class SecurityConfig {
                                 "/api/auth/guest"
                         ).permitAll()
                         .requestMatchers("/actuator/health", "/ws/**", "/error").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/privacy", "/privacy.html", "/delete-account", "/delete-account.html").permitAll()
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)

@@ -507,6 +507,37 @@ export function SignInScreen({
             {mode === 'login' ? 'Sign up' : 'Log in'}
           </button>
         </div>
+
+        {/* Google Play compliance links */}
+        <div
+          style={{
+            textAlign: 'center',
+            fontSize: 11,
+            color: '#8C8F87',
+            marginTop: 8,
+            display: 'flex',
+            justifyContent: 'center',
+            gap: 10,
+          }}
+        >
+          <a
+            href="https://studyhub-backend-2qj8.onrender.com/privacy"
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ color: '#73766E', textDecoration: 'underline' }}
+          >
+            Privacy Policy
+          </a>
+          <span>·</span>
+          <a
+            href="https://studyhub-backend-2qj8.onrender.com/delete-account"
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ color: '#73766E', textDecoration: 'underline' }}
+          >
+            Delete Account
+          </a>
+        </div>
       </form>
     </div>
   );

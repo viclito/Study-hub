@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Check,
+  Flag,
   MessageCircle,
   PhoneCall,
   Search,
@@ -550,8 +551,32 @@ export function FriendsModal({
                           <PhoneCall size={13} /> Call
                         </button>
                         <button
+                          onClick={async () => {
+                            const ok = window.confirm(
+                              `Report & block ${f.displayName}? They will be removed from your friends list so they cannot message or call you.`,
+                            );
+                            if (!ok) return;
+                            await handleRemoveFriend(f.userId);
+                            const subject = encodeURIComponent(`Report user: ${f.displayName} (${f.userId})`);
+                            const body = encodeURIComponent(`Please review user ${f.displayName} (ID: ${f.userId}) in bervic Study Center.`);
+                            window.open(`mailto:bersisvinslin@gmail.com?subject=${subject}&body=${body}`, '_blank');
+                          }}
+                          title="Report & block user"
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            color: '#A1A49C',
+                            display: 'flex',
+                            padding: 4,
+                            cursor: 'pointer',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Flag size={14} />
+                        </button>
+                        <button
                           onClick={() => handleRemoveFriend(f.userId)}
-                          title="Remove friend"
+                          title="Remove & block friend"
                           style={{
                             border: 'none',
                             background: 'transparent',

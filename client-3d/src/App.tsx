@@ -10,6 +10,8 @@ import {
   GraduationCap,
   HelpCircle,
   LayoutGrid,
+  Shield,
+  Trash2,
   User,
   UserPlus,
   Users,
@@ -62,6 +64,7 @@ import {
   clearAuthSession,
   connectStudyHubStomp,
   createHallApi,
+  deleteMyAccountApi,
   dtoToHallSettings,
   fetchActiveHalls,
   LivePeerState,
@@ -566,6 +569,8 @@ export default function App() {
   const [showLecturerPrompt, setShowLecturerPrompt] = useState(false);
   const [lecturerPromptNote, setLecturerPromptNote] = useState('');
   const [speakRequestPending, setSpeakRequestPending] = useState(false);
+  const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
+  const [deleteAccountBusy, setDeleteAccountBusy] = useState(false);
   const occupiedSeatIdsRef = useRef<Set<string>>(new Set());
   const activeHallIdRef = useRef<string>(activeHallId);
   const [authBusy, setAuthBusy] = useState(false);
@@ -2040,7 +2045,7 @@ export default function App() {
     areaId: string,
   ) => {
     if (role !== 'STAFF' && !activeHall.allowStudentGroups) {
-      window.alert('A Lecturer / Staff member has temporarily paused new student-created groups.');
+      showToast('A Lecturer / Staff member has temporarily paused new student-created groups.');
       return;
     }
     const myName = avatarConfig.displayName || 'Study Learner';
@@ -3015,6 +3020,47 @@ export default function App() {
                 ? ` (${socialUnreadMessages + socialPendingRequests})`
                 : ''}
             </button>
+            <a
+              href="https://studyhub-backend-2qj8.onrender.com/privacy"
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setNavMenu(null)}
+              style={{
+                border: '1px solid rgba(44,48,46,0.12)',
+                borderRadius: 10,
+                padding: '9px 14px',
+                fontSize: 12.5,
+                fontWeight: 700,
+                color: '#3F4441',
+                background: '#F7F6F1',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                textDecoration: 'none',
+              }}
+            >
+              <Shield size={15} /> Privacy
+            </a>
+            <button
+              onClick={() => {
+                setShowDeleteAccountModal(true);
+                setNavMenu(null);
+              }}
+              style={{
+                border: '1px solid rgba(196,78,72,0.3)',
+                borderRadius: 10,
+                padding: '9px 14px',
+                fontSize: 12.5,
+                fontWeight: 700,
+                color: '#B5403B',
+                background: 'rgba(196,78,72,0.08)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <Trash2 size={15} /> Delete
+            </button>
           </div>
         )}
 
@@ -3919,6 +3965,115 @@ export default function App() {
                 }}
               >
                 Yes, Ask to Speak
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* In-app Permanent Account Deletion Confirmation Modal (Google Play Requirement) */}
+      {showDeleteAccountModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 110,
+            background: 'rgba(30, 33, 31, 0.35)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              width: 'min(360px, 92vw)',
+              background: 'linear-gradient(180deg, #FDFBF5 0%, #F5F2E9 100%)',
+              border: '1.5px solid rgba(196,78,72,0.35)',
+              borderRadius: 24,
+              padding: '20px 18px 18px',
+              boxShadow: '0 20px 48px rgba(30, 33, 31, 0.26)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 14,
+                  background: 'rgba(196,78,72,0.12)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <Trash2 size={20} color="#B5403B" />
+              </div>
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 800, color: '#1E211F' }}>
+                  Delete Account?
+                </div>
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: '#5A5D57', marginTop: 2 }}>
+                  This permanently deletes your profile, stats, exams, plans, and messages.
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                disabled={deleteAccountBusy}
+                onClick={() => setShowDeleteAccountModal(false)}
+                style={{
+                  flex: 1,
+                  border: '1px solid rgba(44,48,46,0.14)',
+                  borderRadius: 999,
+                  padding: '10px 14px',
+                  fontSize: 13,
+                  fontWeight: 800,
+                  background: '#ffffff',
+                  color: '#3F4441',
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                disabled={deleteAccountBusy}
+                onClick={async () => {
+                  setDeleteAccountBusy(true);
+                  try {
+                    if (
+                      authSession?.accessToken &&
+                      !authSession.user.email.endsWith('@studyhub.local')
+                    ) {
+                      await deleteMyAccountApi(authSession.accessToken);
+                    }
+                    setShowDeleteAccountModal(false);
+                    await handleGoogleSignOut();
+                    showToast('Your account and data were permanently deleted.');
+                  } catch (err) {
+                    showToast(err instanceof Error ? err.message : 'Failed to delete account');
+                  } finally {
+                    setDeleteAccountBusy(false);
+                  }
+                }}
+                style={{
+                  flex: 1.3,
+                  border: 'none',
+                  borderRadius: 999,
+                  padding: '10px 14px',
+                  fontSize: 13,
+                  fontWeight: 800,
+                  background: '#C44E48',
+                  color: '#ffffff',
+                  cursor: deleteAccountBusy ? 'wait' : 'pointer',
+                  opacity: deleteAccountBusy ? 0.65 : 1,
+                }}
+              >
+                {deleteAccountBusy ? 'Deleting...' : 'Delete Forever'}
               </button>
             </div>
           </div>
