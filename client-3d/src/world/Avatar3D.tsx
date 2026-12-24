@@ -123,15 +123,12 @@ export function Avatar3D({
   const isMale = config.gender === 'male';
   const isAnarkali = config.gender === 'anarkali';
   const isSaree = !isMale && !isAnarkali;
-  // Remote crowd bots ALWAYS use the ultra-light 559 KB crowd mesh (14k tris, zero heavy textures)
-  // so 50/50 lobbies run butter-smooth with zero lag!
-  const modelUrl = isRemote
-    ? '/models/crowd_bot.glb'
-    : isMale
-      ? '/models/male_avatar.glb'
-      : isAnarkali
-        ? '/models/anarkali_avatar.glb'
-        : '/models/female_saree_avatar.glb';
+  // Always load each real user's actual avatar model & costume (male / anarkali / saree)!
+  const modelUrl = isMale
+    ? '/models/male_avatar.glb'
+    : isAnarkali
+      ? '/models/anarkali_avatar.glb'
+      : '/models/female_saree_avatar.glb';
   const genderDefaults = isMale
     ? DEFAULT_MALE_AVATAR
     : isAnarkali
@@ -261,23 +258,6 @@ export function Avatar3D({
       m.needsUpdate = true;
     }
 
-    // For remote crowd bots, keep lightweight tinting without expensive per-bot CanvasTexture work
-    if (isRemote) {
-      for (const name of TOP_MATS) {
-        const m = materials.get(name);
-        if (m) m.color.set(config.outfitColor || DEFAULT_AVATAR.outfitColor);
-      }
-      for (const name of HAIR_MATS) {
-        const m = materials.get(name);
-        if (m) m.color.set(config.hairColor || DEFAULT_AVATAR.hairColor);
-      }
-      for (const name of BOTTOM_MATS) {
-        const m = materials.get(name);
-        if (m) m.color.set(config.pantsColor || DEFAULT_AVATAR.pantsColor);
-      }
-      return;
-    }
-
     // For male_avatar.glb, Blender exported grayscale normalized maps for Hair, Jacket, and Pants,
     // so multiply by exact turnaround hex even at default!
     applyTintable(HAIR_MATS, config.hairColor || genderDefaults.hairColor, genderDefaults.hairColor, isMale);
@@ -366,5 +346,4 @@ export function Avatar3D({
   );
 }
 
-// Lazy-load heavy hero models on demand so initial startup downloads only the active model!
-useGLTF.preload('/models/crowd_bot.glb');
+// Preload hero models lazily on demand when users enter the lobby

@@ -16,7 +16,18 @@ import {
   createStoneTileTexture,
   createStripedRugTexture,
 } from './textures';
-import { AvatarConfig, DEFAULT_AVATAR, detectZone, RoomGroupSession, SeatSpot, UserRole, ZONE_META, ZoneType } from './types';
+import {
+  AvatarConfig,
+  DEFAULT_ANARKALI_AVATAR,
+  DEFAULT_MALE_AVATAR,
+  DEFAULT_SAREE_AVATAR,
+  detectZone,
+  RoomGroupSession,
+  SeatSpot,
+  UserRole,
+  ZONE_META,
+  ZoneType,
+} from './types';
 
 function getFirstName(name?: string): string {
   const clean = (name ?? '').trim();
@@ -914,14 +925,14 @@ function MeetingRoomPrivacyShell({
           <ringGeometry args={[0.55, 0.72, 28]} />
           <meshBasicMaterial color="#3b6e8c" transparent opacity={0.75} />
         </mesh>
-        <Html position={[0, 0.9, 0]} center distanceFactor={18} zIndexRange={[5, 0]}>
+        <Html position={[0, 0.9, 0]} center zIndexRange={[5, 0]}>
           <div
             style={{
               background: 'rgba(59, 110, 140, 0.92)',
               color: '#fff',
-              borderRadius: 7,
-              padding: '2px 8px',
-              fontSize: 9.5,
+              borderRadius: 999,
+              padding: '3px 9px',
+              fontSize: 10,
               fontWeight: 700,
               whiteSpace: 'nowrap',
               pointerEvents: 'none',
@@ -1139,8 +1150,15 @@ export function StudyHubScene(props: StudyHubSceneProps) {
       {/* Real STOMP-synchronized multiplayer learners only (zero computer/bot avatars) */}
       <Suspense fallback={null}>
         {props.livePeers.map((peer) => {
+          const peerGender = peer.avatarConfig?.gender;
+          const baseDefaults =
+            peerGender === 'male'
+              ? DEFAULT_MALE_AVATAR
+              : peerGender === 'anarkali'
+                ? DEFAULT_ANARKALI_AVATAR
+                : DEFAULT_SAREE_AVATAR;
           const mergedConfig: AvatarConfig = {
-            ...DEFAULT_AVATAR,
+            ...baseDefaults,
             ...(peer.avatarConfig ?? {}),
             displayName: peer.displayName,
           };
