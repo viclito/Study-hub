@@ -1,12 +1,15 @@
 package com.studyhub.doubt;
 
 import com.studyhub.auth.JwtTokenService.AuthenticatedUser;
+import com.studyhub.doubt.DoubtService.DoubtTicketView;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -27,12 +30,12 @@ public class DoubtController {
     }
 
     @GetMapping
-    public List<DoubtTicketEntity> listOpen() {
-        return doubtService.listOpenTickets();
+    public List<DoubtTicketView> listOpen() {
+        return doubtService.listOpenTicketViews();
     }
 
     @PostMapping
-    public DoubtTicketEntity create(
+    public DoubtTicketView create(
             @AuthenticationPrincipal AuthenticatedUser principal,
             @Valid @RequestBody CreateDoubtRequest request
     ) {
@@ -44,28 +47,31 @@ public class DoubtController {
                 request.description(),
                 request.attachmentUrl()
         );
-        messaging.convertAndSend("/topic/doubts", created);
-        return created;
+        DoubtTicketView view = doubtService.getTicketView(created);
+        messaging.convertAndSend("/topic/doubts", view);
+        return view;
     }
 
     @PostMapping("/{ticketId}/claim")
-    public DoubtTicketEntity claim(
+    public DoubtTicketView claim(
             @PathVariable UUID ticketId,
             @AuthenticationPrincipal AuthenticatedUser principal
     ) {
         DoubtTicketEntity claimed = doubtService.claimTicket(ticketId, principal.userId());
-        messaging.convertAndSend("/topic/doubts", claimed);
-        return claimed;
+        DoubtTicketView view = doubtService.getTicketView(claimed);
+        messaging.convertAndSend("/topic/doubts", view);
+        return view;
     }
 
     @PostMapping("/{ticketId}/resolve")
-    public DoubtTicketEntity resolve(
+    public DoubtTicketView resolve(
             @PathVariable UUID ticketId,
             @AuthenticationPrincipal AuthenticatedUser principal
     ) {
         DoubtTicketEntity resolved = doubtService.resolveTicket(ticketId, principal.userId());
-        messaging.convertAndSend("/topic/doubts", resolved);
-        return resolved;
+        DoubtTicketView view = doubtService.getTicketView(resolved);
+        messaging.convertAndSend("/topic/doubts", view);
+        return view;
     }
 
     @GetMapping("/{ticketId}/messages")
@@ -74,19 +80,32 @@ public class DoubtController {
     }
 
     @PostMapping("/{ticketId}/messages")
-    public DoubtMessageEntity postMessage(
+    public DoubtTicketView postMessage(
             @PathVariable UUID ticketId,
             @AuthenticationPrincipal AuthenticatedUser principal,
             @Valid @RequestBody PostMessageRequest request
     ) {
-        DoubtMessageEntity msg = doubtService.postMessage(ticketId, principal.userId(), request.body());
-        messaging.convertAndSend("/topic/doubts." + ticketId + ".chat", msg);
-        return msg;
+        doubtService.postMessage(ticketId, principal.userId(), request.body());
+        DoubtTicketView view = doubtService.listOpenTicketViews().stream()
+                .filter(t -> t.id().equals(ticketId))
+                .findFirst()
+                .orElse(null);
+        if (view != null) {
+            messaging.convertAndSend("/topic/doubts", view);
+        }
+        return view;
     }
 
     @GetMapping("/whiteboard/{roomKey}")
     public List<WhiteboardStrokeEntity> getWhiteboard(@PathVariable String roomKey) {
         return doubtService.getStrokes(roomKey);
+    }
+
+    @DeleteMapping("/whiteboard/{roomKey}")
+    public Map<String, Object> clearWhiteboard(@PathVariable String roomKey) {
+        doubtService.clearStrokes(roomKey);
+        messaging.convertAndSend("/topic/whiteboard." + roomKey, Map.of("clear", true, "roomKey", roomKey));
+        return Map.of("cleared", true);
     }
 
     public record CreateDoubtRequest(

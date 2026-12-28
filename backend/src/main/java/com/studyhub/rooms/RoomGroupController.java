@@ -3,6 +3,7 @@ package com.studyhub.rooms;
 import com.studyhub.auth.JwtTokenService.AuthenticatedUser;
 import com.studyhub.rooms.RoomGroupService.RoomGroupView;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.util.List;
 import java.util.UUID;
@@ -30,8 +31,12 @@ public class RoomGroupController {
     }
 
     @GetMapping
-    public List<RoomGroupView> list(@RequestParam RoomGroupKind kind) {
-        return roomService.listOpenGroups(kind);
+    public List<RoomGroupView> list(
+            @RequestParam(required = false) RoomGroupKind kind,
+            @RequestParam(required = false) String hallId,
+            @AuthenticationPrincipal AuthenticatedUser principal
+    ) {
+        return roomService.listOpenGroups(kind, hallId, principal == null ? null : principal.userId());
     }
 
     @PostMapping
@@ -44,10 +49,22 @@ public class RoomGroupController {
                 request.kind(),
                 request.title(),
                 request.areaId(),
-                request.maxMembers()
+                request.maxMembers(),
+                request.hallId(),
+                Boolean.TRUE.equals(request.officialRoom())
         );
-        messaging.convertAndSend("/topic/rooms." + created.roomKind().name(), created);
+        broadcastRoom(created);
         return created;
+    }
+
+    @PostMapping("/join-by-code")
+    public RoomGroupView joinByCode(
+            @AuthenticationPrincipal AuthenticatedUser principal,
+            @Valid @RequestBody JoinByCodeRequest request
+    ) {
+        RoomGroupView updated = roomService.joinByCode(principal.userId(), request.codeOrTitle(), request.hallId());
+        broadcastRoom(updated);
+        return updated;
     }
 
     @PostMapping("/{groupId}/request")
@@ -56,7 +73,18 @@ public class RoomGroupController {
             @AuthenticationPrincipal AuthenticatedUser principal
     ) {
         RoomGroupView updated = roomService.requestJoin(groupId, principal.userId());
-        messaging.convertAndSend("/topic/rooms." + updated.roomKind().name(), updated);
+        broadcastRoom(updated);
+        return updated;
+    }
+
+    @PostMapping("/{groupId}/share")
+    public RoomGroupView shareInvite(
+            @PathVariable UUID groupId,
+            @AuthenticationPrincipal AuthenticatedUser principal,
+            @Valid @RequestBody ShareInviteRequest request
+    ) {
+        RoomGroupView updated = roomService.shareInvite(groupId, principal.userId(), request.recipientName());
+        broadcastRoom(updated);
         return updated;
     }
 
@@ -74,7 +102,7 @@ public class RoomGroupController {
                 request.approve(),
                 request.extendIfFull()
         );
-        messaging.convertAndSend("/topic/rooms." + updated.roomKind().name(), updated);
+        broadcastRoom(updated);
         return updated;
     }
 
@@ -85,7 +113,44 @@ public class RoomGroupController {
             @RequestBody CapacityRequest request
     ) {
         RoomGroupView updated = roomService.extendCapacity(groupId, principal.userId(), request.maxMembers());
-        messaging.convertAndSend("/topic/rooms." + updated.roomKind().name(), updated);
+        broadcastRoom(updated);
+        return updated;
+    }
+
+    @PatchMapping("/{groupId}/voice")
+    public RoomGroupView updateVoiceControls(
+            @PathVariable UUID groupId,
+            @AuthenticationPrincipal AuthenticatedUser principal,
+            @RequestBody VoiceControlRequest request
+    ) {
+        RoomGroupView updated = roomService.updateVoiceControls(
+                groupId,
+                principal.userId(),
+                request.muteAll(),
+                request.toggleSpeakerName()
+        );
+        broadcastRoom(updated);
+        return updated;
+    }
+
+    @PostMapping("/{groupId}/messages")
+    public RoomGroupView postMessage(
+            @PathVariable UUID groupId,
+            @AuthenticationPrincipal AuthenticatedUser principal,
+            @Valid @RequestBody RoomMessageRequest request
+    ) {
+        RoomGroupView updated = roomService.postMessage(groupId, principal.userId(), request.body());
+        broadcastRoom(updated);
+        return updated;
+    }
+
+    @PostMapping("/{groupId}/leave")
+    public RoomGroupView leave(
+            @PathVariable UUID groupId,
+            @AuthenticationPrincipal AuthenticatedUser principal
+    ) {
+        RoomGroupView updated = roomService.leaveGroup(groupId, principal.userId());
+        broadcastRoom(updated);
         return updated;
     }
 
@@ -95,18 +160,32 @@ public class RoomGroupController {
             @AuthenticationPrincipal AuthenticatedUser principal
     ) {
         RoomGroupView closed = roomService.closeGroup(groupId, principal.userId());
-        messaging.convertAndSend("/topic/rooms." + closed.roomKind().name(), closed);
+        broadcastRoom(closed);
         return closed;
+    }
+
+    private void broadcastRoom(RoomGroupView view) {
+        messaging.convertAndSend("/topic/rooms." + view.roomKind().name(), view);
     }
 
     public record CreateRoomRequest(
             @NotNull RoomGroupKind kind,
             String title,
             String areaId,
-            int maxMembers
+            int maxMembers,
+            String hallId,
+            Boolean officialRoom
     ) {}
+
+    public record JoinByCodeRequest(@NotBlank String codeOrTitle, String hallId) {}
+
+    public record ShareInviteRequest(@NotBlank String recipientName) {}
 
     public record DecideRequest(boolean approve, boolean extendIfFull) {}
 
     public record CapacityRequest(int maxMembers) {}
+
+    public record VoiceControlRequest(Boolean muteAll, String toggleSpeakerName) {}
+
+    public record RoomMessageRequest(@NotBlank String body) {}
 }

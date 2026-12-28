@@ -129,4 +129,78 @@ public class DoubtService {
     public List<WhiteboardStrokeEntity> getStrokes(String roomKey) {
         return strokeRepo.findByRoomKeyOrderBySeqNumAsc(roomKey);
     }
+
+    @Transactional
+    public void clearStrokes(String roomKey) {
+        strokeRepo.deleteByRoomKey(roomKey);
+    }
+
+    @Transactional(readOnly = true)
+    public List<DoubtTicketView> listOpenTicketViews() {
+        List<DoubtTicketEntity> tickets = listOpenTickets();
+        Map<UUID, String> names = new java.util.HashMap<>();
+        userRepo.findAll().forEach(u -> names.put(u.getId(), u.getDisplayName()));
+        return tickets.stream().map(t -> toTicketView(t, names)).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public DoubtTicketView getTicketView(DoubtTicketEntity ticket) {
+        Map<UUID, String> names = new java.util.HashMap<>();
+        names.put(ticket.getAuthorId(), resolveName(ticket.getAuthorId()));
+        if (ticket.getHelperId() != null) {
+            names.put(ticket.getHelperId(), resolveName(ticket.getHelperId()));
+        }
+        return toTicketView(ticket, names);
+    }
+
+    private DoubtTicketView toTicketView(DoubtTicketEntity ticket, Map<UUID, String> names) {
+        List<DoubtMessageView> messages = messageRepo.findByTicketIdOrderByCreatedAtAsc(ticket.getId()).stream()
+                .map(m -> new DoubtMessageView(
+                        m.getId(),
+                        m.getSenderId(),
+                        names.computeIfAbsent(m.getSenderId(), this::resolveName),
+                        m.getBody(),
+                        m.getCreatedAt()
+                ))
+                .toList();
+        return new DoubtTicketView(
+                ticket.getId(),
+                ticket.getAuthorId(),
+                names.getOrDefault(ticket.getAuthorId(), "Learner"),
+                ticket.getHelperId(),
+                ticket.getBoothId(),
+                ticket.getSubject(),
+                ticket.getTitle(),
+                ticket.getDescription(),
+                ticket.getStatus(),
+                ticket.getCreatedAt(),
+                messages
+        );
+    }
+
+    private String resolveName(UUID userId) {
+        return userRepo.findById(userId).map(u -> u.getDisplayName()).orElse("Learner");
+    }
+
+    public record DoubtMessageView(
+            UUID id,
+            UUID senderId,
+            String senderName,
+            String body,
+            Instant createdAt
+    ) {}
+
+    public record DoubtTicketView(
+            UUID id,
+            UUID authorId,
+            String authorName,
+            UUID helperId,
+            String boothId,
+            String subject,
+            String title,
+            String description,
+            DoubtStatus status,
+            Instant createdAt,
+            List<DoubtMessageView> messages
+    ) {}
 }

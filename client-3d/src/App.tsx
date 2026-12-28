@@ -10,11 +10,15 @@ import {
   GraduationCap,
   HelpCircle,
   LayoutGrid,
+  Mic,
+  MicOff,
+  PhoneOff,
   Shield,
   Trash2,
   User,
   UserPlus,
   Users,
+  Volume2,
 } from 'lucide-react';
 import {
   AnalyticsModal,
@@ -90,6 +94,27 @@ import {
   updateHallApi,
   updateMyRoleApi,
 } from './net/studyHubNet';
+import {
+  createDoubtApi,
+  createRoomGroupApi,
+  decideRoomRequestApi,
+  extendRoomCapacityApi,
+  fetchOpenDoubtsApi,
+  fetchRoomGroupsApi,
+  joinRoomByCodeApi,
+  leaveRoomGroupApi,
+  mapDoubtDtoToTicket,
+  mapRoomDtoToSession,
+  postDoubtMessageApi,
+  postRoomMessageApi,
+  requestJoinRoomApi,
+  resolveDoubtApi,
+  shareRoomInviteApi,
+  subscribeDoubtUpdates,
+  subscribeRoomUpdates,
+  updateRoomVoiceApi,
+} from './net/roomSync';
+import { RtcRemotePeer, StompWebRtcRoom } from './net/webrtcRoom';
 import { signInWithGoogleNative, signOutGoogleNative } from './net/googleAuth';
 import {
   cloudPayloadToPlan,
@@ -250,6 +275,17 @@ const ALLOWED_SOUND_IDS = new Set<CheckInSoundId>([
   'morning_marimba',
   'focus_pulse',
 ]);
+
+function AmbientAudioSink({ stream }: { stream: MediaStream | null }) {
+  const ref = useRef<HTMLAudioElement>(null);
+  useEffect(() => {
+    if (ref.current) {
+      ref.current.srcObject = stream;
+    }
+  }, [stream]);
+  if (!stream) return null;
+  return <audio ref={ref} autoPlay playsInline style={{ display: 'none' }} />;
+}
 
 export default function App() {
   const joystickRef = useRef({ x: 0, y: 0 });
@@ -570,6 +606,29 @@ export default function App() {
   const [tickets, setTickets] = useState<DoubtTicket[]>([]);
   const [roomGroups, setRoomGroups] = useState<RoomGroupSession[]>(INITIAL_ROOM_GROUPS);
   const [activeMeetingId, setActiveMeetingId] = useState<string | null>(null);
+  const [activeFriendCallRoom, setActiveFriendCallRoom] = useState<{ roomKey: string; label: string } | null>(null);
+  const [ambientMicOn, setAmbientMicOn] = useState(false);
+  const [ambientVoicePeers, setAmbientVoicePeers] = useState<RtcRemotePeer[]>([]);
+  const [ambientVoiceError, setAmbientVoiceError] = useState<string | null>(null);
+  const ambientMicStreamRef = useRef<MediaStream | null>(null);
+  const ambientRtcRef = useRef<StompWebRtcRoom | null>(null);
+  const authSessionRef = useRef<AuthSession | null>(authSession);
+  useEffect(() => {
+    authSessionRef.current = authSession;
+  }, [authSession]);
+
+  const lobbyLivePeers = useMemo(
+    () => livePeers.filter((p) => !p.hallId || p.hallId === activeHall.id),
+    [livePeers, activeHall.id],
+  );
+  const lastMoveRef = useRef<{
+    x: number;
+    z: number;
+    yaw: number;
+    zone: ZoneType;
+    seatId: string | null;
+    state: 'IDLE' | 'WALK' | 'SIT';
+  } | null>(null);
 
   useEffect(() => {
     activeMeetingIdRef.current = activeMeetingId;
@@ -826,9 +885,8 @@ export default function App() {
     const ownerId = (activeHall.createdBy ?? '').trim();
     const ownerLower = ownerId.toLowerCase();
     return (
-      livePeers.find((p) => {
+      lobbyLivePeers.find((p) => {
         if (p.zone !== 'LECTURER_ROOM') return false;
-        if (p.hallId && p.hallId !== activeHall.id) return false;
         const isOwnerMatch =
           Boolean(ownerId) &&
           (p.userId === ownerId || p.displayName.trim().toLowerCase() === ownerLower);
@@ -836,7 +894,7 @@ export default function App() {
         return isOwnerMatch || isAtLecturerDesk;
       }) ?? null
     );
-  }, [isActiveHallLecturer, activeHall.createdBy, activeHall.id, livePeers]);
+  }, [isActiveHallLecturer, activeHall.createdBy, lobbyLivePeers]);
 
   const enterLecturerRoomAndSit = useCallback(
     (toastMessage?: string) => {
@@ -879,6 +937,204 @@ export default function App() {
       }
     }
   }, [enteredLobby, authSession, role, activeHall, halls, isHallOwnedByMe]);
+
+  // Sync open Co-Study groups, Private Meetings, and Doubt Tickets from backend + STOMP in real time
+  useEffect(() => {
+    if (!authSession?.accessToken || authSession.user.email.endsWith('@studyhub.local')) return;
+    let cancelled = false;
+    const myId = authSession.user.id;
+    const myName = avatarConfigRef.current.displayName || authSession.user.displayName || 'Study Learner';
+
+    fetchRoomGroupsApi(authSession.accessToken, activeHall.id)
+      .then((dtos) => {
+        if (cancelled) return;
+        setRoomGroups(
+          dtos
+            .filter((d) => d.status === 'OPEN')
+            .map((d) => mapRoomDtoToSession(d, myId, myName)),
+        );
+      })
+      .catch(() => {});
+
+    fetchOpenDoubtsApi(authSession.accessToken)
+      .then((dtos) => {
+        if (cancelled) return;
+        setTickets(dtos.map((d) => mapDoubtDtoToTicket(d, myId)));
+      })
+      .catch(() => {});
+
+    if (stompStatus !== 'live' || !stompClientRef.current) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const unsubRooms = subscribeRoomUpdates(stompClientRef.current, (dto) => {
+      if (cancelled) return;
+      const curSession = authSessionRef.current;
+      const uid = curSession?.user.id ?? myId;
+      const uname = avatarConfigRef.current.displayName || curSession?.user.displayName || myName;
+      if (dto.status !== 'OPEN') {
+        setRoomGroups((prev) => prev.filter((g) => g.id !== dto.id));
+        if (activeMeetingIdRef.current === dto.id) {
+          setActiveMeetingId(null);
+        }
+        return;
+      }
+      const mapped = mapRoomDtoToSession(dto, uid, uname);
+      const belongsToHall =
+        !dto.hallId ||
+        dto.hallId === 'global' ||
+        dto.hallId === activeHallIdRef.current ||
+        mapped.myStatus !== 'NONE' ||
+        (mapped.sharedWith ?? []).some((n) => n.trim().toLowerCase() === uname.trim().toLowerCase());
+      if (!belongsToHall) return;
+      setRoomGroups((prev) => {
+        const idx = prev.findIndex((g) => g.id === mapped.id);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = mapped;
+          return copy;
+        }
+        return [mapped, ...prev];
+      });
+    });
+
+    const unsubDoubts = subscribeDoubtUpdates(stompClientRef.current, (dto) => {
+      if (cancelled) return;
+      const uid = authSessionRef.current?.user.id ?? myId;
+      if (dto.status === 'RESOLVED') {
+        setTickets((prev) => prev.filter((t) => t.id !== dto.id));
+        return;
+      }
+      const mapped = mapDoubtDtoToTicket(dto, uid);
+      setTickets((prev) => {
+        const idx = prev.findIndex((t) => t.id === mapped.id);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = mapped;
+          return copy;
+        }
+        return [...prev, mapped];
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      unsubRooms();
+      unsubDoubts();
+    };
+  }, [authSession?.accessToken, authSession?.user.id, authSession?.user.email, authSession?.user.displayName, activeHall.id, stompStatus]);
+
+  // Ambient cross-device WebRTC audio channel for Co-Study groups, Lecturer Room, and Friend Calls
+  const myCoStudyGroup = useMemo(
+    () =>
+      roomGroups.find(
+        (g) => g.kind === 'CO_STUDY' && (g.myStatus === 'HOST' || g.myStatus === 'APPROVED'),
+      ) ?? null,
+    [roomGroups],
+  );
+
+  const modalOwnsRtc = modal === 'meeting-board' || modal === 'doubt';
+  const ambientVoiceContext = useMemo<{ roomKey: string; label: string } | null>(() => {
+    if (!enteredLobby || stompStatus !== 'live' || !authSession?.user.id || modalOwnsRtc) {
+      return null;
+    }
+    if (activeFriendCallRoom) {
+      return activeFriendCallRoom;
+    }
+    if (
+      zone === 'LECTURER_ROOM' &&
+      (isActiveHallLecturer || invitedToLecturerRoom) &&
+      activeHall.voiceEnabled
+    ) {
+      return {
+        roomKey: `lecturer-${activeHall.id}`,
+        label: isActiveHallLecturer ? 'Lecturer Room Mic' : 'Speaking with Lecturer',
+      };
+    }
+    if (
+      myCoStudyGroup &&
+      (zone === 'CO_STUDY' || seatedSpot?.zone === 'CO_STUDY') &&
+      activeHall.voiceEnabled &&
+      !activeHall.examMode
+    ) {
+      return {
+        roomKey: `costudy-${myCoStudyGroup.id}`,
+        label: `Co-Study · ${myCoStudyGroup.title}`,
+      };
+    }
+    return null;
+  }, [
+    enteredLobby,
+    stompStatus,
+    authSession?.user.id,
+    modalOwnsRtc,
+    activeFriendCallRoom,
+    zone,
+    isActiveHallLecturer,
+    invitedToLecturerRoom,
+    activeHall.voiceEnabled,
+    activeHall.id,
+    activeHall.examMode,
+    myCoStudyGroup,
+    seatedSpot?.zone,
+  ]);
+
+  useEffect(() => {
+    const key = ambientVoiceContext?.roomKey;
+    if (!key || !stompClientRef.current || !stompClientRef.current.connected || !authSession?.user.id) {
+      ambientRtcRef.current?.dispose();
+      ambientRtcRef.current = null;
+      setAmbientVoicePeers([]);
+      if (!modalOwnsRtc && ambientMicStreamRef.current) {
+        ambientMicStreamRef.current.getTracks().forEach((t) => t.stop());
+        ambientMicStreamRef.current = null;
+        setAmbientMicOn(false);
+      }
+      return;
+    }
+    const myName = avatarConfigRef.current.displayName || authSession.user.displayName || 'Learner';
+    const room = new StompWebRtcRoom({
+      stomp: stompClientRef.current,
+      roomKey: key,
+      myUserId: authSession.user.id,
+      myDisplayName: myName,
+      onPeersChange: setAmbientVoicePeers,
+    });
+    ambientRtcRef.current = room;
+    room.start();
+    room.setLocalTracks({
+      micTrack: ambientMicStreamRef.current?.getAudioTracks()[0] ?? null,
+      micOn: Boolean(ambientMicStreamRef.current),
+    });
+    return () => {
+      ambientRtcRef.current = null;
+      room.dispose();
+    };
+  }, [ambientVoiceContext?.roomKey, stompStatus, authSession?.user.id, authSession?.user.displayName, modalOwnsRtc]);
+
+  const toggleAmbientMic = useCallback(async () => {
+    setAmbientVoiceError(null);
+    if (ambientMicOn) {
+      ambientMicStreamRef.current?.getTracks().forEach((t) => t.stop());
+      ambientMicStreamRef.current = null;
+      setAmbientMicOn(false);
+      ambientRtcRef.current?.setLocalTracks({ micTrack: null, micOn: false });
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      ambientMicStreamRef.current = stream;
+      setAmbientMicOn(true);
+      ambientRtcRef.current?.setLocalTracks({
+        micTrack: stream.getAudioTracks()[0] ?? null,
+        micOn: true,
+      });
+    } catch {
+      setAmbientVoiceError('Microphone access was blocked or unavailable.');
+    }
+  }, [ambientMicOn]);
 
   // Subscribe to real-time lobby alerts & lecturer pinpoint call-to-speak notifications
   useEffect(() => {
@@ -1074,7 +1330,11 @@ export default function App() {
         }
         setOutgoingCall((cur) => (cur?.callId === resp.callId ? null : cur));
         if (resp.status === 'ACCEPTED') {
-          showToast(`${resp.responderName} answered and is joining!`);
+          setActiveFriendCallRoom({
+            roomKey: `call-${resp.callId}`,
+            label: `Voice Call · ${resp.responderName}`,
+          });
+          showToast(`${resp.responderName} answered — voice connected!`);
         } else if (resp.status === 'DECLINED') {
           showToast(`${resp.responderName} declined the call.`);
         } else if (resp.status === 'MISSED') {
@@ -1146,7 +1406,12 @@ export default function App() {
     });
     const lobbyId = incomingCall.lobbyId;
     const callerName = incomingCall.callerName;
+    const callId = incomingCall.callId;
     setIncomingCall(null);
+    setActiveFriendCallRoom({
+      roomKey: `call-${callId}`,
+      label: `Voice Call · ${callerName}`,
+    });
     if (lobbyId && role !== 'STAFF') {
       const targetHall = halls.find((h) => h.id === lobbyId);
       if (targetHall) {
@@ -1370,6 +1635,13 @@ export default function App() {
     }
     setLivePeers([]);
     livePeersMapRef.current.clear();
+    setRoomGroups([]);
+    setTickets([]);
+    setActiveMeetingId(null);
+    setActiveFriendCallRoom(null);
+    ambientMicStreamRef.current?.getTracks().forEach((t) => t.stop());
+    ambientMicStreamRef.current = null;
+    setAmbientMicOn(false);
     setStompStatus('offline');
     setIncomingCall(null);
     setOutgoingCall(null);
@@ -1494,6 +1766,7 @@ export default function App() {
       seatId: string | null;
       state: 'IDLE' | 'WALK' | 'SIT';
     }) => {
+      lastMoveRef.current = move;
       publishAvatarMove(stompClientRef.current, {
         displayName: avatarConfigRef.current.displayName || 'Study Learner',
         x: move.x,
@@ -1508,6 +1781,33 @@ export default function App() {
     },
     [],
   );
+
+  // 4-second presence heartbeat so seated or idle avatars stay visible across devices
+  useEffect(() => {
+    if (!enteredLobby || stompStatus !== 'live') return;
+    const id = window.setInterval(() => {
+      const m = lastMoveRef.current ?? {
+        x: 0,
+        z: 10.5,
+        yaw: 0,
+        zone,
+        seatId: seatedSpot?.seatId ?? null,
+        state: seatedSpot ? ('SIT' as const) : ('IDLE' as const),
+      };
+      publishAvatarMove(stompClientRef.current, {
+        displayName: avatarConfigRef.current.displayName || 'Study Learner',
+        x: m.x,
+        y: m.z,
+        yaw: m.yaw,
+        zone: m.zone,
+        seatId: m.seatId,
+        state: m.state,
+        avatarConfig: avatarConfigRef.current,
+        hallId: activeHallIdRef.current,
+      });
+    }, 4000);
+    return () => window.clearInterval(id);
+  }, [enteredLobby, stompStatus, zone, seatedSpot]);
 
   // Persist daily study/break timer & catch up accurately after minimize/app destroy
   const timerSnapshotRef = useRef({ focusSeconds, breakSeconds, zoneSeconds, zone, isSessionActive });
@@ -1861,7 +2161,7 @@ export default function App() {
   // live STOMP peers, and Co-Study group members.
   const occupiedSeatIds = useMemo(() => {
     const set = getCrowdSeatedSeatIds(crowdPeers);
-    for (const p of livePeers) {
+    for (const p of lobbyLivePeers) {
       if (p.state === 'SIT' && p.seatId) set.add(p.seatId);
     }
     for (const g of roomGroups) {
@@ -1872,7 +2172,7 @@ export default function App() {
       });
     }
     return set;
-  }, [crowdPeers, livePeers, roomGroups]);
+  }, [crowdPeers, lobbyLivePeers, roomGroups]);
 
   useEffect(() => {
     occupiedSeatIdsRef.current = occupiedSeatIds;
@@ -1893,7 +2193,7 @@ export default function App() {
       // Lobby lecturer or already-admitted member enters collaboration stage / full meeting directory
       setModal(activeMeetingId ? 'meeting-board' : 'meeting-access');
     }
-    if (seat.zone === 'CO_STUDY') setModal('costudy-access');
+    if (seat.zone === 'CO_STUDY' && !myCoStudyGroup) setModal('costudy-access');
     if (seat.zone === 'LECTURER_ROOM') {
       const isGuestChair = seat.seatId.startsWith('lecturer-guest-');
       if (isGuestChair && (invitedToLecturerRoom || isActiveHallLecturer)) {
@@ -1911,7 +2211,7 @@ export default function App() {
       }
       setModal('lecturer');
     }
-  }, [activeMeetingId, occupiedSeatIds, seatedSpot?.seatId, showToast, isActiveHallLecturer, invitedToLecturerRoom]);
+  }, [activeMeetingId, occupiedSeatIds, seatedSpot?.seatId, showToast, isActiveHallLecturer, invitedToLecturerRoom, myCoStudyGroup]);
 
   // Finds the first open seat in a zone — or dynamically spawns an N+1th overflow seat if full!
   const findOrCreateSeatInZone = useCallback((z: ZoneType): SeatSpot => {
@@ -2110,7 +2410,19 @@ export default function App() {
     });
   };
 
-  const handleCreateGroup = (
+  const upsertMappedGroup = useCallback((mapped: RoomGroupSession) => {
+    setRoomGroups((prev) => {
+      const idx = prev.findIndex((g) => g.id === mapped.id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = mapped;
+        return copy;
+      }
+      return [mapped, ...prev];
+    });
+  }, []);
+
+  const handleCreateGroup = async (
     kind: 'MEETING' | 'CO_STUDY',
     title: string,
     maxMembers: number,
@@ -2120,7 +2432,30 @@ export default function App() {
       showToast('A Lecturer / Staff member has temporarily paused new student-created groups.');
       return;
     }
-    const myName = avatarConfig.displayName || 'Study Learner';
+    const myName = avatarConfig.displayName || authSession?.user.displayName || 'Study Learner';
+    if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+      try {
+        const dto = await createRoomGroupApi(authSession.accessToken, {
+          kind,
+          title,
+          areaId,
+          maxMembers,
+          hallId: activeHall.id,
+          officialRoom: role === 'STAFF',
+        });
+        const mapped = mapRoomDtoToSession(dto, authSession.user.id, myName);
+        upsertMappedGroup(mapped);
+        if (kind === 'MEETING') {
+          setActiveMeetingId(mapped.id);
+          const [x, zp] = ZONE_META.MEETING_ROOM.spawn;
+          setWalkGoal({ x, z: zp, token: Date.now() });
+        }
+        return;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not create room on server.');
+        return;
+      }
+    }
     const code = kind === 'MEETING' ? `MTG-${Math.floor(100 + Math.random() * 899)}` : undefined;
     const created: RoomGroupSession = {
       id: `${kind.toLowerCase()}-${Date.now()}`,
@@ -2248,12 +2583,29 @@ export default function App() {
     }
   };
 
-  const handleCreateOfficialRoom = (
+  const handleCreateOfficialRoom = async (
     kind: 'MEETING' | 'CO_STUDY',
     title: string,
     maxMembers: number,
   ) => {
-    const myName = avatarConfig.displayName || 'Lecturer';
+    const myName = avatarConfig.displayName || authSession?.user.displayName || 'Lecturer';
+    if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+      try {
+        const dto = await createRoomGroupApi(authSession.accessToken, {
+          kind,
+          title,
+          areaId: kind === 'MEETING' ? 'meeting-main' : 'costudy-booth-1',
+          maxMembers,
+          hallId: activeHall.id,
+          officialRoom: true,
+        });
+        upsertMappedGroup(mapRoomDtoToSession(dto, authSession.user.id, myName));
+        return;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not create official room.');
+        return;
+      }
+    }
     const created: RoomGroupSession = {
       id: `staff-${Date.now()}`,
       kind,
@@ -2270,7 +2622,19 @@ export default function App() {
     setRoomGroups((prev) => [created, ...prev]);
   };
 
-  const handleShareInviteCode = (groupId: string, recipientName: string) => {
+  const handleShareInviteCode = async (groupId: string, recipientName: string) => {
+    const myName = avatarConfig.displayName || authSession?.user.displayName || 'Host';
+    if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+      try {
+        const dto = await shareRoomInviteApi(authSession.accessToken, groupId, recipientName);
+        upsertMappedGroup(mapRoomDtoToSession(dto, authSession.user.id, myName));
+        showToast(`Shared invite with ${recipientName}`);
+        return;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not share invite');
+        return;
+      }
+    }
     setRoomGroups((prev) =>
       prev.map((g) => {
         if (g.id !== groupId) return g;
@@ -2283,7 +2647,25 @@ export default function App() {
     );
   };
 
-  const handleRequestJoinByCode = (codeOrTitle: string): boolean => {
+  const handleRequestJoinByCode = async (
+    codeOrTitle: string,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const myName = avatarConfig.displayName || authSession?.user.displayName || 'Study Learner';
+    if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+      try {
+        const dto = await joinRoomByCodeApi(authSession.accessToken, codeOrTitle, activeHall.id);
+        upsertMappedGroup(mapRoomDtoToSession(dto, authSession.user.id, myName));
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'No active invite code matched. Ask the host to share their code with you inside the app.',
+        };
+      }
+    }
     const q = codeOrTitle.trim().toLowerCase();
     const target = roomGroups.find(
       (g) =>
@@ -2291,12 +2673,29 @@ export default function App() {
         ((g.inviteCode && g.inviteCode.toLowerCase() === q) ||
           g.title.trim().toLowerCase() === q),
     );
-    if (!target) return false;
-    handleRequestJoin(target.id);
-    return true;
+    if (!target) {
+      return {
+        ok: false,
+        error: 'No active invite code matched. Ask the host to share their code with you inside the app.',
+      };
+    }
+    await handleRequestJoin(target.id);
+    return { ok: true };
   };
 
-  const handleRequestJoin = (groupId: string) => {
+  const handleRequestJoin = async (groupId: string) => {
+    const myName = avatarConfig.displayName || authSession?.user.displayName || 'Study Learner';
+    if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+      try {
+        const dto = await requestJoinRoomApi(authSession.accessToken, groupId);
+        upsertMappedGroup(mapRoomDtoToSession(dto, authSession.user.id, myName));
+        showToast('Join request sent to host');
+        return;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to request join');
+        return;
+      }
+    }
     setRoomGroups((prev) =>
       prev.map((g) => {
         if (g.id !== groupId || g.myStatus === 'PENDING' || g.myStatus === 'APPROVED') {
@@ -2307,19 +2706,36 @@ export default function App() {
           myStatus: 'PENDING',
           pendingRequests: [
             ...g.pendingRequests.filter((r) => r.userId !== 'me'),
-            { userId: 'me', name: `${avatarConfig.displayName || 'Study Learner'} (you)`, state: 'PENDING' },
+            { userId: 'me', name: `${myName} (you)`, state: 'PENDING' },
           ],
         };
       }),
     );
   };
 
-  const handleDecideRequest = (
+  const handleDecideRequest = async (
     groupId: string,
     userId: string,
     approve: boolean,
     extendIfFull: boolean,
   ) => {
+    const myName = avatarConfig.displayName || authSession?.user.displayName || 'Study Learner';
+    if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+      try {
+        const dto = await decideRoomRequestApi(
+          authSession.accessToken,
+          groupId,
+          userId,
+          approve,
+          extendIfFull,
+        );
+        upsertMappedGroup(mapRoomDtoToSession(dto, authSession.user.id, myName));
+        return;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not update request');
+        return;
+      }
+    }
     setRoomGroups((prev) =>
       prev.map((g) => {
         if (g.id !== groupId) return g;
@@ -2347,7 +2763,18 @@ export default function App() {
     );
   };
 
-  const handleExtendCapacity = (groupId: string, newMax: number) => {
+  const handleExtendCapacity = async (groupId: string, newMax: number) => {
+    const myName = avatarConfig.displayName || authSession?.user.displayName || 'Study Learner';
+    if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+      try {
+        const dto = await extendRoomCapacityApi(authSession.accessToken, groupId, newMax);
+        upsertMappedGroup(mapRoomDtoToSession(dto, authSession.user.id, myName));
+        return;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not update chair capacity');
+        return;
+      }
+    }
     setRoomGroups((prev) =>
       prev.map((g) =>
         g.id === groupId
@@ -2568,7 +2995,7 @@ export default function App() {
         activeMeetingId={activeMeetingId}
         overflowSeats={overflowSeats}
         occupiedSeatIds={occupiedSeatIds}
-        livePeers={livePeers}
+        livePeers={lobbyLivePeers}
         userRole={role}
         isLobbyLecturer={isActiveHallLecturer}
         allowLecturerRoomVisit={invitedToLecturerRoom}
@@ -2980,6 +3407,95 @@ export default function App() {
           >
             <Users size={15} /> Open Meeting Stage
           </button>
+        )}
+        {ambientVoicePeers.map((rp) => (
+          <AmbientAudioSink key={rp.userId} stream={rp.audioStream} />
+        ))}
+        {(ambientVoiceContext || activeFriendCallRoom) && (
+          <div
+            className="hud-pill"
+            style={{
+              pointerEvents: 'auto',
+              padding: '6px 10px 6px 12px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              borderRadius: 999,
+              border: ambientMicOn ? '1.5px solid #4E7C57' : '1.5px solid rgba(245, 170, 8, 0.5)',
+              boxShadow: '0 6px 18px rgba(30,33,31,0.14)',
+              flexWrap: 'wrap',
+              justifyContent: 'center',
+            }}
+          >
+            <Volume2 size={15} color={ambientMicOn ? '#4E7C57' : '#9C6D00'} />
+            <span style={{ fontSize: 12, fontWeight: 700, color: '#1E211F' }}>
+              {ambientVoiceContext?.label ?? activeFriendCallRoom?.label}
+              {ambientVoicePeers.length > 0 ? ` · ${ambientVoicePeers.length + 1} connected` : ''}
+            </span>
+            <button
+              onClick={toggleAmbientMic}
+              style={{
+                border: 'none',
+                borderRadius: 999,
+                padding: '6px 12px',
+                fontSize: 12,
+                fontWeight: 800,
+                background: ambientMicOn
+                  ? '#4E7C57'
+                  : 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+                color: ambientMicOn ? '#fff' : '#1E211F',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                cursor: 'pointer',
+              }}
+            >
+              {ambientMicOn ? <Mic size={13} /> : <MicOff size={13} />}
+              {ambientMicOn ? 'Mic On' : 'Speak'}
+            </button>
+            {myCoStudyGroup && !activeFriendCallRoom && zone !== 'LECTURER_ROOM' && (
+              <button
+                onClick={() => setModal('costudy-access')}
+                style={{
+                  border: '1px solid rgba(44,48,46,0.12)',
+                  borderRadius: 999,
+                  padding: '5px 10px',
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  background: '#fff',
+                  color: '#3F4441',
+                  cursor: 'pointer',
+                }}
+              >
+                Group{pendingCoStudyCount > 0 ? ` (${pendingCoStudyCount})` : ''}
+              </button>
+            )}
+            {activeFriendCallRoom && (
+              <button
+                onClick={() => setActiveFriendCallRoom(null)}
+                style={{
+                  border: 'none',
+                  borderRadius: 999,
+                  padding: '6px 10px',
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  background: 'rgba(196,78,72,0.14)',
+                  color: '#C44E48',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  cursor: 'pointer',
+                }}
+              >
+                <PhoneOff size={12} /> End
+              </button>
+            )}
+            {ambientVoiceError && (
+              <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--danger)' }}>
+                {ambientVoiceError}
+              </span>
+            )}
+          </div>
         )}
         {seatedSpot && (
           <button
@@ -3452,8 +3968,9 @@ export default function App() {
       {(modal === 'meeting-access' || modal === 'costudy-access') && (
         <RoomAccessModal
           kind={modal === 'meeting-access' ? 'MEETING' : 'CO_STUDY'}
-          currentUserName={avatarConfig.displayName || 'Study Learner'}
+          currentUserName={avatarConfig.displayName || authSession?.user.displayName || 'Study Learner'}
           isLobbyLecturer={isActiveHallLecturer}
+          peerNames={lobbyLivePeers.map((p) => p.displayName)}
           sessions={roomGroups}
           activeMeetingId={activeMeetingId}
           onCreate={handleCreateGroup}
@@ -3463,8 +3980,12 @@ export default function App() {
           onDecideRequest={handleDecideRequest}
           onExtendCapacity={handleExtendCapacity}
           onLeaveMeeting={() => {
+            const leftId = activeMeetingId;
             setActiveMeetingId(null);
             setWalkGoal({ x: -2.6, z: 11.2, token: Date.now() });
+            if (leftId && authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+              leaveRoomGroupApi(authSession.accessToken, leftId).catch(() => {});
+            }
           }}
           onEnterApprovedRoom={(session) => {
             if (modal === 'meeting-access') {
@@ -3473,7 +3994,24 @@ export default function App() {
               setWalkGoal({ x, z: zp, token: Date.now() });
               setModal('meeting-board');
             } else {
+              const tableSeats = computeCoStudyChairs(session.areaId, session.maxMembers);
+              const free = tableSeats.find((ch) => !occupiedSeatIds.has(ch.id) || seatedSpot?.seatId === ch.id);
+              if (free) {
+                const seatSpot: SeatSpot = {
+                  seatId: free.id,
+                  zone: 'CO_STUDY',
+                  position: free.position,
+                  yaw: free.yaw,
+                };
+                setWalkGoal({
+                  x: free.position[0],
+                  z: free.position[2],
+                  token: Date.now(),
+                  autoSitSeat: seatSpot,
+                });
+              }
               setModal(null);
+              showToast(`Joined ${session.title} — tap Speak below to talk with your group!`);
             }
           }}
           onClose={() => {
@@ -3483,7 +4021,7 @@ export default function App() {
               const hasActiveGroup = roomGroups.some(
                 (g) => g.kind === 'CO_STUDY' && (g.myStatus === 'HOST' || g.myStatus === 'APPROVED'),
               );
-              if (!hasActiveGroup || seatedSpot?.zone === 'CO_STUDY') {
+              if (!hasActiveGroup && seatedSpot?.zone === 'CO_STUDY') {
                 setSeatedSpot(null);
                 setIdleInRoomSeconds(0);
                 setWalkGoal({ x: 2.4, z: 1.2, token: Date.now() });
@@ -3497,7 +4035,10 @@ export default function App() {
       {(modal === 'doubt' || modal === 'meeting-board') && (
         <DoubtWhiteboardModal
           mode={modal === 'meeting-board' ? 'meeting' : 'doubt'}
-          currentUserName={avatarConfig.displayName || 'Study Learner'}
+          currentUserName={avatarConfig.displayName || authSession?.user.displayName || 'Study Learner'}
+          myUserId={authSession?.user.id}
+          accessToken={authSession?.accessToken}
+          stompClient={stompClientRef.current}
           isLobbyLecturer={isActiveHallLecturer}
           activeMeeting={
             activeMeetingId
@@ -3506,6 +4047,13 @@ export default function App() {
           }
           tickets={tickets}
           onSendMeetingMessage={(meetingId, text) => {
+            const myName = avatarConfig.displayName || authSession?.user.displayName || 'Study Learner';
+            if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+              postRoomMessageApi(authSession.accessToken, meetingId, text)
+                .then((dto) => upsertMappedGroup(mapRoomDtoToSession(dto, authSession.user.id, myName)))
+                .catch(() => {});
+              return;
+            }
             setRoomGroups((prev) =>
               prev.map((g) =>
                 g.id === meetingId
@@ -3521,6 +4069,14 @@ export default function App() {
             );
           }}
           onToggleMuteAll={(meetingId, muteAll) => {
+            const myName = avatarConfig.displayName || authSession?.user.displayName || 'Study Learner';
+            if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+              updateRoomVoiceApi(authSession.accessToken, meetingId, { muteAll })
+                .then((dto) => upsertMappedGroup(mapRoomDtoToSession(dto, authSession.user.id, myName)))
+                .catch(() => {});
+              showToast(muteAll ? 'All participants muted by host' : 'All participants allowed to speak');
+              return;
+            }
             setRoomGroups((prev) =>
               prev.map((g) =>
                 g.id === meetingId
@@ -3535,6 +4091,13 @@ export default function App() {
             showToast(muteAll ? 'All participants muted by host' : 'All participants allowed to speak');
           }}
           onToggleAllowSpeaker={(meetingId, memberName) => {
+            const myName = avatarConfig.displayName || authSession?.user.displayName || 'Study Learner';
+            if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+              updateRoomVoiceApi(authSession.accessToken, meetingId, { toggleSpeakerName: memberName })
+                .then((dto) => upsertMappedGroup(mapRoomDtoToSession(dto, authSession.user.id, myName)))
+                .catch(() => {});
+              return;
+            }
             setRoomGroups((prev) =>
               prev.map((g) => {
                 if (g.id !== meetingId) return g;
@@ -3550,12 +4113,27 @@ export default function App() {
             );
           }}
           onLeaveMeeting={() => {
+            const leftId = activeMeetingId;
             setActiveMeetingId(null);
             setModal(null);
             setWalkGoal({ x: -2.6, z: 11.2, token: Date.now() });
+            if (leftId && authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+              leaveRoomGroupApi(authSession.accessToken, leftId).catch(() => {});
+            }
             showToast('Left meeting');
           }}
-          onCreateTicket={(boothId, subject, title, desc) => {
+          onCreateTicket={async (boothId, subject, title, desc) => {
+            if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+              const dto = await createDoubtApi(authSession.accessToken, {
+                boothId,
+                subject,
+                title,
+                description: desc,
+              });
+              const mapped = mapDoubtDtoToTicket(dto, authSession.user.id);
+              setTickets((prev) => (prev.some((t) => t.id === mapped.id) ? prev : [...prev, mapped]));
+              return mapped;
+            }
             const ticket: DoubtTicket = {
               id: `d-${Date.now()}`,
               boothId,
@@ -3569,6 +4147,16 @@ export default function App() {
             return ticket;
           }}
           onSendMessage={(ticketId, text) => {
+            if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+              postDoubtMessageApi(authSession.accessToken, ticketId, text)
+                .then((dto) => {
+                  if (!dto) return;
+                  const mapped = mapDoubtDtoToTicket(dto, authSession.user.id);
+                  setTickets((prev) => prev.map((t) => (t.id === mapped.id ? mapped : t)));
+                })
+                .catch(() => {});
+              return;
+            }
             setTickets((prev) =>
               prev.map((t) =>
                 t.id === ticketId
@@ -3584,6 +4172,9 @@ export default function App() {
             );
           }}
           onResolveTicket={(ticketId) => {
+            if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+              resolveDoubtApi(authSession.accessToken, ticketId).catch(() => {});
+            }
             setTickets((prev) => prev.filter((t) => t.id !== ticketId));
             setHelperPoints((p) => p + 10);
           }}

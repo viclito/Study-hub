@@ -71,11 +71,13 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                     }
                 } else if (accessor != null && StompCommand.SUBSCRIBE.equals(accessor.getCommand())) {
                     String dest = accessor.getDestination();
-                    if (dest != null && dest.startsWith("/topic/user.") && dest.endsWith(".social")) {
-                        String requestedUserId = dest.substring("/topic/user.".length(), dest.length() - ".social".length());
+                    if (dest != null && dest.startsWith("/topic/user.")
+                            && (dest.endsWith(".social") || dest.endsWith(".rtc"))) {
+                        String suffix = dest.endsWith(".social") ? ".social" : ".rtc";
+                        String requestedUserId = dest.substring("/topic/user.".length(), dest.length() - suffix.length());
                         Principal principal = accessor.getUser();
                         if (principal == null || !principal.getName().equals(requestedUserId)) {
-                            throw new IllegalArgumentException("Forbidden subscription to another user's private social channel");
+                            throw new IllegalArgumentException("Forbidden subscription to another user's private channel");
                         }
                     }
                 }

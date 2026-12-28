@@ -20,14 +20,17 @@ interface RoomAccessModalProps {
   kind: 'MEETING' | 'CO_STUDY';
   currentUserName: string;
   isLobbyLecturer?: boolean;
+  peerNames?: string[];
   sessions: RoomGroupSession[];
   activeMeetingId?: string | null;
-  onCreate: (kind: 'MEETING' | 'CO_STUDY', title: string, maxMembers: number, areaId: string) => void;
-  onRequestJoin: (groupId: string) => void;
-  onRequestJoinByCode: (codeOrTitle: string) => boolean;
-  onShareInviteCode: (groupId: string, recipientName: string) => void;
-  onDecideRequest: (groupId: string, userId: string, approve: boolean, extendIfFull: boolean) => void;
-  onExtendCapacity: (groupId: string, newMax: number) => void;
+  onCreate: (kind: 'MEETING' | 'CO_STUDY', title: string, maxMembers: number, areaId: string) => Promise<void> | void;
+  onRequestJoin: (groupId: string) => Promise<void> | void;
+  onRequestJoinByCode: (
+    codeOrTitle: string,
+  ) => Promise<{ ok: boolean; error?: string } | boolean> | { ok: boolean; error?: string } | boolean;
+  onShareInviteCode: (groupId: string, recipientName: string) => Promise<void> | void;
+  onDecideRequest: (groupId: string, userId: string, approve: boolean, extendIfFull: boolean) => Promise<void> | void;
+  onExtendCapacity: (groupId: string, newMax: number) => Promise<void> | void;
   onLeaveMeeting?: () => void;
   onEnterApprovedRoom: (session: RoomGroupSession) => void;
   onClose: () => void;
@@ -37,6 +40,7 @@ export function RoomAccessModal({
   kind,
   currentUserName,
   isLobbyLecturer = false,
+  peerNames = [],
   sessions,
   activeMeetingId,
   onCreate,
@@ -60,7 +64,8 @@ export function RoomAccessModal({
   );
   const [extendAmount, setExtendAmount] = useState(1);
   const [joinCodeInput, setJoinCodeInput] = useState('');
-  const [joinFeedback, setJoinFeedback] = useState<string | null>(null);
+  const [joinBusy, setJoinBusy] = useState(false);
+  const [joinFeedback, setJoinFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [shareOpenId, setShareOpenId] = useState<string | null>(null);
   const [shareFilter, setShareFilter] = useState('');
@@ -356,16 +361,29 @@ export function RoomAccessModal({
               )}
 
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
-                  if (!joinCodeInput.trim()) return;
-                  const matched = onRequestJoinByCode(joinCodeInput.trim());
-                  setJoinFeedback(
-                    matched
-                      ? 'Join request sent privately to the meeting host. You will gain access once accepted.'
-                      : 'No active invite code matched. Ask the host to share their code with you inside the app.',
-                  );
-                  setJoinCodeInput('');
+                  const code = joinCodeInput.trim();
+                  if (!code || joinBusy) return;
+                  setJoinBusy(true);
+                  setJoinFeedback(null);
+                  try {
+                    const res = await onRequestJoinByCode(code);
+                    const ok = typeof res === 'boolean' ? res : res.ok;
+                    const errText =
+                      typeof res === 'object' && res.error
+                        ? res.error
+                        : 'No active invite code matched. Ask the host to share their code with you inside the app.';
+                    setJoinFeedback({
+                      ok,
+                      text: ok
+                        ? 'Join request sent privately to the meeting host. You will gain access once accepted.'
+                        : errText,
+                    });
+                    if (ok) setJoinCodeInput('');
+                  } finally {
+                    setJoinBusy(false);
+                  }
                 }}
                 style={{
                   background: '#fff',
@@ -398,6 +416,7 @@ export function RoomAccessModal({
                   />
                   <button
                     type="submit"
+                    disabled={joinBusy}
                     style={{
                       border: 'none',
                       background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
@@ -406,15 +425,23 @@ export function RoomAccessModal({
                       padding: '0 18px',
                       fontWeight: 700,
                       fontSize: 13,
+                      opacity: joinBusy ? 0.65 : 1,
                       boxShadow: '0 4px 12px rgba(245,170,8,0.22)',
                     }}
                   >
-                    Join
+                    {joinBusy ? 'Checking...' : 'Join'}
                   </button>
                 </div>
                 {joinFeedback && (
-                  <div style={{ fontSize: 11.5, color: '#4E7C57', fontWeight: 600, paddingLeft: 4 }}>
-                    {joinFeedback}
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      color: joinFeedback.ok ? '#4E7C57' : 'var(--danger)',
+                      fontWeight: 600,
+                      paddingLeft: 4,
+                    }}
+                  >
+                    {joinFeedback.text}
                   </div>
                 )}
               </form>
@@ -563,7 +590,13 @@ export function RoomAccessModal({
               const shareOpen = shareOpenId === g.id;
               const sharedSet = new Set((g.sharedWith ?? []).map((n) => n.toLowerCase()));
               const approvedSet = new Set(g.approvedMembers.map((n) => n.toLowerCase()));
-              const shareCandidates = CAMPUS_LEARNERS.filter(
+              const candidatePool = Array.from(
+                new Set([
+                  ...peerNames,
+                  ...CAMPUS_LEARNERS,
+                ]),
+              ).filter((n) => n.trim().toLowerCase() !== currentUserName.trim().toLowerCase());
+              const shareCandidates = candidatePool.filter(
                 (name) =>
                   !approvedSet.has(name.toLowerCase()) &&
                   name.toLowerCase().includes(shareFilter.trim().toLowerCase()),
@@ -838,6 +871,26 @@ export function RoomAccessModal({
                             </div>
                           );
                         })}
+                        {shareFilter.trim() &&
+                          !shareCandidates.some((c) => c.toLowerCase() === shareFilter.trim().toLowerCase()) && (
+                            <button
+                              onClick={() => {
+                                onShareInviteCode(g.id, shareFilter.trim());
+                                setShareFilter('');
+                              }}
+                              style={{
+                                border: '1px dashed #7a4f7d',
+                                borderRadius: 8,
+                                padding: '6px 10px',
+                                background: '#fff',
+                                color: '#7a4f7d',
+                                fontSize: 12,
+                                fontWeight: 700,
+                              }}
+                            >
+                              Send to "{shareFilter.trim()}"
+                            </button>
+                          )}
                       </div>
                       {(g.sharedWith?.length ?? 0) > 0 && (
                         <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>

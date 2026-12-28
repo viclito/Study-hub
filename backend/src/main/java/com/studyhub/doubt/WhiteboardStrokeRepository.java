@@ -12,6 +12,10 @@ public interface WhiteboardStrokeRepository extends JpaRepository<WhiteboardStro
     List<WhiteboardStrokeEntity> findByRoomKeyOrderBySeqNumAsc(String roomKey);
 
     @Modifying
+    @Query("DELETE FROM WhiteboardStrokeEntity s WHERE s.roomKey = :roomKey")
+    void deleteByRoomKey(@Param("roomKey") String roomKey);
+
+    @Modifying
     @Query("DELETE FROM WhiteboardStrokeEntity s WHERE s.createdAt < :cutoff")
     int deleteOlderThan(@Param("cutoff") Instant cutoff);
 }

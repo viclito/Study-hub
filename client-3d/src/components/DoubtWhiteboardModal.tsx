@@ -1,3 +1,4 @@
+import type { Client } from '@stomp/stompjs';
 import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
@@ -14,15 +15,30 @@ import {
   VideoOff,
   X,
 } from 'lucide-react';
+import {
+  clearWhiteboardApi,
+  fetchWhiteboardStrokesApi,
+  publishWhiteboardStroke,
+  subscribeWhiteboardStrokes,
+} from '../net/roomSync';
+import { RtcRemotePeer, StompWebRtcRoom } from '../net/webrtcRoom';
 import { DoubtTicket, RoomGroupSession } from '../world/types';
 
 interface DoubtWhiteboardModalProps {
   mode: 'doubt' | 'meeting';
   activeMeeting?: RoomGroupSession | null;
   currentUserName?: string;
+  myUserId?: string;
+  accessToken?: string;
+  stompClient?: Client | null;
   isLobbyLecturer?: boolean;
   tickets: DoubtTicket[];
-  onCreateTicket: (boothId: string, subject: string, title: string, desc: string) => DoubtTicket;
+  onCreateTicket: (
+    boothId: string,
+    subject: string,
+    title: string,
+    desc: string,
+  ) => Promise<DoubtTicket> | DoubtTicket;
   onSendMessage: (ticketId: string, text: string) => void;
   onSendMeetingMessage?: (meetingId: string, text: string) => void;
   onToggleMuteAll?: (meetingId: string, muteAll: boolean) => void;
@@ -34,9 +50,52 @@ interface DoubtWhiteboardModalProps {
 
 const SWATCHES = ['#2c302e', '#3b6e8c', '#d98245', '#5d8a66'];
 
-function WhiteboardPad() {
+function drawStrokeSegment(
+  ctx: CanvasRenderingContext2D,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  color: string,
+  width: number,
+) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function paintGridBg(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D) {
+  ctx.fillStyle = '#fffcf7';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#e5dccb';
+  for (let y = 24; y < canvas.height; y += 24) {
+    for (let x = 24; x < canvas.width; x += 24) {
+      ctx.beginPath();
+      ctx.arc(x, y, 1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+function WhiteboardPad({
+  roomKey,
+  accessToken,
+  stompClient,
+}: {
+  roomKey: string | null;
+  accessToken?: string;
+  stompClient?: Client | null;
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
+  const lastPos = useRef<{ x: number; y: number } | null>(null);
   const [color, setColor] = useState(SWATCHES[0]);
   const [eraser, setEraser] = useState(false);
 
@@ -48,35 +107,60 @@ function WhiteboardPad() {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    canvas.width = canvas.offsetWidth;
-    canvas.height = canvas.offsetHeight;
+    canvas.width = canvas.offsetWidth || 480;
+    canvas.height = canvas.offsetHeight || 280;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    ctx.fillStyle = '#fffcf7';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#e5dccb';
-    for (let y = 24; y < canvas.height; y += 24) {
-      for (let x = 24; x < canvas.width; x += 24) {
-        ctx.beginPath();
-        ctx.arc(x, y, 1, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    paintGridBg(canvas, ctx);
+
+    if (!roomKey) return;
+    let cancelled = false;
+    if (accessToken) {
+      fetchWhiteboardStrokesApi(accessToken, roomKey)
+        .then((strokes) => {
+          if (cancelled) return;
+          const c = canvasRef.current;
+          const cx = c?.getContext('2d');
+          if (!c || !cx) return;
+          for (const s of strokes) {
+            const p = s.strokePayload;
+            if (p && typeof p.x1 === 'number' && typeof p.y1 === 'number' && typeof p.x2 === 'number' && typeof p.y2 === 'number') {
+              drawStrokeSegment(cx, p.x1, p.y1, p.x2, p.y2, p.color || '#2c302e', p.width || 3);
+            }
+          }
+        })
+        .catch(() => {});
     }
-  }, []);
+
+    const unsub = subscribeWhiteboardStrokes(stompClient ?? null, roomKey, (ev) => {
+      const c = canvasRef.current;
+      const cx = c?.getContext('2d');
+      if (!c || !cx) return;
+      if ('clear' in ev && ev.clear) {
+        paintGridBg(c, cx);
+        return;
+      }
+      if ('strokePayload' in ev && ev.strokePayload) {
+        const p = ev.strokePayload;
+        if (typeof p.x1 === 'number' && typeof p.y1 === 'number' && typeof p.x2 === 'number' && typeof p.y2 === 'number') {
+          drawStrokeSegment(cx, p.x1, p.y1, p.x2, p.y2, p.color || '#2c302e', p.width || 3);
+        }
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [roomKey, accessToken, stompClient]);
 
   const clearPad = () => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
-    ctx.fillStyle = '#fffcf7';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#e5dccb';
-    for (let y = 24; y < canvas.height; y += 24) {
-      for (let x = 24; x < canvas.width; x += 24) {
-        ctx.beginPath();
-        ctx.arc(x, y, 1, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    paintGridBg(canvas, ctx);
+    if (roomKey && accessToken) {
+      void clearWhiteboardApi(accessToken, roomKey);
     }
   };
 
@@ -158,11 +242,8 @@ function WhiteboardPad() {
         ref={canvasRef}
         onPointerDown={(e) => {
           drawing.current = true;
-          const ctx = canvasRef.current?.getContext('2d');
-          if (!ctx) return;
           const p = getPos(e);
-          ctx.beginPath();
-          ctx.moveTo(p.x, p.y);
+          lastPos.current = p;
           e.currentTarget.setPointerCapture(e.pointerId);
         }}
         onPointerMove={(e) => {
@@ -170,15 +251,25 @@ function WhiteboardPad() {
           const ctx = canvasRef.current?.getContext('2d');
           if (!ctx) return;
           const p = getPos(e);
-          ctx.strokeStyle = eraser ? '#fffcf7' : color;
-          ctx.lineWidth = eraser ? 16 : 3;
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-          ctx.lineTo(p.x, p.y);
-          ctx.stroke();
+          const prev = lastPos.current ?? p;
+          const strokeColor = eraser ? '#fffcf7' : color;
+          const strokeWidth = eraser ? 16 : 3;
+          drawStrokeSegment(ctx, prev.x, prev.y, p.x, p.y, strokeColor, strokeWidth);
+          if (roomKey) {
+            publishWhiteboardStroke(stompClient ?? null, roomKey, {
+              x1: Math.round(prev.x),
+              y1: Math.round(prev.y),
+              x2: Math.round(p.x),
+              y2: Math.round(p.y),
+              color: strokeColor,
+              width: strokeWidth,
+            });
+          }
+          lastPos.current = p;
         }}
         onPointerUp={() => {
           drawing.current = false;
+          lastPos.current = null;
         }}
         style={{
           flex: 1,
@@ -195,21 +286,56 @@ function WhiteboardPad() {
   );
 }
 
-/** Real browser WebRTC media controls (Mic, Camera, Screen Share) with automatic track cleanup. */
-function useRoomMedia() {
+/** Real cross-device WebRTC media controls (Mic, Camera, Screen Share) with STOMP signaling. */
+function useRoomMedia(opts: {
+  roomKey: string | null;
+  stompClient?: Client | null;
+  myUserId?: string;
+  myDisplayName: string;
+}) {
   const [micOn, setMicOn] = useState(false);
   const [camOn, setCamOn] = useState(false);
   const [screenOn, setScreenOn] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [remotePeers, setRemotePeers] = useState<RtcRemotePeer[]>([]);
 
   const micStreamRef = useRef<MediaStream | null>(null);
   const camStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
+  const rtcRef = useRef<StompWebRtcRoom | null>(null);
 
   const stopStream = (ref: React.MutableRefObject<MediaStream | null>) => {
     ref.current?.getTracks().forEach((t) => t.stop());
     ref.current = null;
   };
+
+  useEffect(() => {
+    if (!opts.roomKey || !opts.stompClient || !opts.stompClient.connected || !opts.myUserId) {
+      setRemotePeers([]);
+      return;
+    }
+    const room = new StompWebRtcRoom({
+      stomp: opts.stompClient,
+      roomKey: opts.roomKey,
+      myUserId: opts.myUserId,
+      myDisplayName: opts.myDisplayName,
+      onPeersChange: setRemotePeers,
+    });
+    rtcRef.current = room;
+    room.start();
+    room.setLocalTracks({
+      micTrack: micStreamRef.current?.getAudioTracks()[0] ?? null,
+      camTrack: camStreamRef.current?.getVideoTracks()[0] ?? null,
+      screenTrack: screenStreamRef.current?.getVideoTracks()[0] ?? null,
+      micOn: Boolean(micStreamRef.current),
+      camOn: Boolean(camStreamRef.current),
+      screenOn: Boolean(screenStreamRef.current),
+    });
+    return () => {
+      rtcRef.current = null;
+      room.dispose();
+    };
+  }, [opts.roomKey, opts.stompClient, opts.myUserId, opts.myDisplayName]);
 
   useEffect(() => {
     return () => {
@@ -219,17 +345,30 @@ function useRoomMedia() {
     };
   }, []);
 
+  const syncRtc = (nextMicOn: boolean, nextCamOn: boolean, nextScreenOn: boolean) => {
+    rtcRef.current?.setLocalTracks({
+      micTrack: micStreamRef.current?.getAudioTracks()[0] ?? null,
+      camTrack: camStreamRef.current?.getVideoTracks()[0] ?? null,
+      screenTrack: screenStreamRef.current?.getVideoTracks()[0] ?? null,
+      micOn: nextMicOn,
+      camOn: nextCamOn,
+      screenOn: nextScreenOn,
+    });
+  };
+
   const toggleMic = async () => {
     setMediaError(null);
     if (micOn) {
       stopStream(micStreamRef);
       setMicOn(false);
+      syncRtc(false, camOn, screenOn);
       return;
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       micStreamRef.current = stream;
       setMicOn(true);
+      syncRtc(true, camOn, screenOn);
     } catch {
       setMediaError('Microphone access was blocked or no mic was detected.');
     }
@@ -240,12 +379,14 @@ function useRoomMedia() {
     if (camOn) {
       stopStream(camStreamRef);
       setCamOn(false);
+      syncRtc(micOn, false, screenOn);
       return;
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: true });
       camStreamRef.current = stream;
       setCamOn(true);
+      syncRtc(micOn, true, screenOn);
     } catch {
       setMediaError('Camera access was blocked or no camera was detected.');
     }
@@ -256,6 +397,7 @@ function useRoomMedia() {
     if (screenOn) {
       stopStream(screenStreamRef);
       setScreenOn(false);
+      syncRtc(micOn, camOn, false);
       return;
     }
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
@@ -272,9 +414,11 @@ function useRoomMedia() {
       stream.getVideoTracks()[0]?.addEventListener('ended', () => {
         stopStream(screenStreamRef);
         setScreenOn(false);
+        syncRtc(micOn, camOn, false);
       });
       screenStreamRef.current = stream;
       setScreenOn(true);
+      syncRtc(micOn, camOn, true);
     } catch {
       setMediaError('Screen share was cancelled or blocked by the browser.');
     }
@@ -283,6 +427,7 @@ function useRoomMedia() {
   const forceMuteMic = () => {
     stopStream(micStreamRef);
     setMicOn(false);
+    syncRtc(false, camOn, screenOn);
   };
 
   return {
@@ -290,6 +435,7 @@ function useRoomMedia() {
     camOn,
     screenOn,
     mediaError,
+    remotePeers,
     camStreamRef,
     screenStreamRef,
     toggleMic,
@@ -297,6 +443,17 @@ function useRoomMedia() {
     toggleScreen,
     forceMuteMic,
   };
+}
+
+function RemoteAudioSink({ stream }: { stream: MediaStream | null }) {
+  const ref = useRef<HTMLAudioElement>(null);
+  useEffect(() => {
+    if (ref.current) {
+      ref.current.srcObject = stream;
+    }
+  }, [stream]);
+  if (!stream) return null;
+  return <audio ref={ref} autoPlay playsInline style={{ display: 'none' }} />;
 }
 
 function StreamVideo({
@@ -453,6 +610,9 @@ export function DoubtWhiteboardModal({
   mode,
   activeMeeting,
   currentUserName = 'Study Learner',
+  myUserId,
+  accessToken,
+  stompClient,
   isLobbyLecturer = false,
   tickets,
   onCreateTicket,
@@ -473,7 +633,20 @@ export function DoubtWhiteboardModal({
   const [chatText, setChatText] = useState('');
   const [stageTab, setStageTab] = useState<'board' | 'screen'>('board');
 
-  const media = useRoomMedia();
+  const active = tickets.find((t) => t.id === activeId) ?? null;
+  const boardRoomKey =
+    mode === 'meeting' && activeMeeting
+      ? `meeting-${activeMeeting.id}`
+      : active
+        ? `doubt-${active.id}`
+        : null;
+
+  const media = useRoomMedia({
+    roomKey: boardRoomKey,
+    stompClient,
+    myUserId,
+    myDisplayName: currentUserName,
+  });
   const isMeetingHost = mode === 'meeting' && (activeMeeting?.myStatus === 'HOST' || isLobbyLecturer);
   const muteAllActive = Boolean(activeMeeting?.muteAll);
   const allowedList = activeMeeting?.allowedSpeakers ?? [];
@@ -494,8 +667,6 @@ export function DoubtWhiteboardModal({
     if (media.screenOn) setStageTab('screen');
     else setStageTab('board');
   }, [media.screenOn]);
-
-  const active = tickets.find((t) => t.id === activeId) ?? null;
 
   return (
     <div
@@ -632,6 +803,11 @@ export function DoubtWhiteboardModal({
           </div>
         </div>
 
+        {/* Live Remote Peer Audio Playback */}
+        {media.remotePeers.map((rp) => (
+          <RemoteAudioSink key={rp.userId} stream={rp.audioStream} />
+        ))}
+
         {/* Live Voice / Camera / Screen-Share Controls in BOTH Meetings & Discussions */}
         {(mode === 'meeting' || active !== null) && (
           <MediaControlsBar
@@ -719,7 +895,7 @@ export function DoubtWhiteboardModal({
                 </div>
               ) : (
                 <div style={{ flex: 1, minHeight: 240 }}>
-                  <WhiteboardPad />
+                  <WhiteboardPad roomKey={boardRoomKey} accessToken={accessToken} stompClient={stompClient} />
                 </div>
               )}
             </div>
@@ -744,6 +920,14 @@ export function DoubtWhiteboardModal({
                   <StreamVideo stream={media.camStreamRef.current} muted mirror />
                 </div>
               )}
+              {media.remotePeers.filter((rp) => rp.videoStream).map((rp) => (
+                <div key={rp.userId} style={{ height: 128, borderRadius: 12, overflow: 'hidden', flexShrink: 0, position: 'relative' }}>
+                  <StreamVideo stream={rp.videoStream} />
+                  <span style={{ position: 'absolute', bottom: 6, left: 8, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 6 }}>
+                    {rp.displayName}
+                  </span>
+                </div>
+              ))}
 
               {/* Participants & Host Speaker Controls */}
               {activeMeeting && (
@@ -928,7 +1112,7 @@ export function DoubtWhiteboardModal({
                   <StreamVideo stream={media.screenStreamRef.current} muted />
                 </div>
               ) : (
-                <WhiteboardPad />
+                <WhiteboardPad roomKey={boardRoomKey} accessToken={accessToken} stompClient={stompClient} />
               )}
             </div>
             <div
@@ -948,6 +1132,14 @@ export function DoubtWhiteboardModal({
                   <StreamVideo stream={media.camStreamRef.current} muted mirror />
                 </div>
               )}
+              {media.remotePeers.filter((rp) => rp.videoStream).map((rp) => (
+                <div key={rp.userId} style={{ height: 118, borderRadius: 10, overflow: 'hidden', flexShrink: 0, position: 'relative' }}>
+                  <StreamVideo stream={rp.videoStream} />
+                  <span style={{ position: 'absolute', bottom: 6, left: 8, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 6 }}>
+                    {rp.displayName}
+                  </span>
+                </div>
+              ))}
               <div
                 style={{
                   background: 'var(--card-elevated)',
@@ -1020,10 +1212,10 @@ export function DoubtWhiteboardModal({
           <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
             {showAsk && (
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
                   if (!title.trim()) return;
-                  const created = onCreateTicket(
+                  const created = await onCreateTicket(
                     boothId,
                     subject.trim() || 'General',
                     title.trim(),
