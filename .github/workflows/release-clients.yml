@@ -1,0 +1,214 @@
+name: Release Desktop & Android Clients
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Optional version label (e.g. 0.1.1) when run manually'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  ITCH_PROJECT_DEFAULT: berglin/bervic-study-center
+
+jobs:
+  build-windows:
+    name: Build Windows (Installer + Portable)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: client-3d
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: client-3d/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web bundle & Windows EXEs
+        env:
+          VITE_TURN_URL: ${{ secrets.VITE_TURN_URL }}
+          VITE_TURN_USERNAME: ${{ secrets.VITE_TURN_USERNAME }}
+          VITE_TURN_CREDENTIAL: ${{ secrets.VITE_TURN_CREDENTIAL }}
+        run: npm run desktop:build
+
+      - name: Upload Windows executables artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-exes
+          path: |
+            client-3d/desktop-release/*.exe
+          if-no-files-found: error
+
+      - name: Push Windows builds to itch.io (if BUTLER_API_KEY secret is set)
+        shell: pwsh
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+          ITCH_PROJECT: ${{ vars.ITCH_PROJECT || env.ITCH_PROJECT_DEFAULT }}
+          VERSION_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_version || github.run_number }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:BUTLER_API_KEY)) {
+            Write-Host "BUTLER_API_KEY secret not set; skipping itch.io push."
+            exit 0
+          }
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\butler" | Out-Null
+          Invoke-WebRequest -Uri "https://broth.itch.zone/butler/windows-amd64/LATEST/archive/default" -OutFile "$env:RUNNER_TEMP\butler.zip"
+          Expand-Archive -Path "$env:RUNNER_TEMP\butler.zip" -DestinationPath "$env:RUNNER_TEMP\butler" -Force
+          $butler = "$env:RUNNER_TEMP\butler\butler.exe"
+          & $butler -V
+
+          $installer = Get-ChildItem "desktop-release" -Filter "*Setup*.exe" | Select-Object -First 1
+          $portable = Get-ChildItem "desktop-release" -Filter "*.exe" | Where-Object { $_.Name -notmatch "Setup" } | Select-Object -First 1
+
+          if ($installer) {
+            New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\itch-installer" | Out-Null
+            Copy-Item $installer.FullName "$env:RUNNER_TEMP\itch-installer\" -Force
+            & $butler push "$env:RUNNER_TEMP\itch-installer" "${env:ITCH_PROJECT}:windows-installer" --userversion "$env:VERSION_TAG"
+          }
+          if ($portable) {
+            New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\itch-portable" | Out-Null
+            Copy-Item $portable.FullName "$env:RUNNER_TEMP\itch-portable\" -Force
+            & $butler push "$env:RUNNER_TEMP\itch-portable" "${env:ITCH_PROJECT}:windows-portable" --userversion "$env:VERSION_TAG"
+          }
+
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client-3d
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: client-3d/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          fi
+
+      - name: Restore optional google-services.json
+        env:
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > android/app/google-services.json
+            echo "Restored google-services.json"
+          else
+            echo "GOOGLE_SERVICES_JSON_B64 not set; building without google-services.json"
+          fi
+
+      - name: Restore optional Android release keystore
+        id: keystore
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > android/release-ci.jks
+            cat > android/keystore.properties <<EOF
+          storeFile=release-ci.jks
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=$ANDROID_KEY_PASSWORD
+          EOF
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "Restored Android release keystore"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "Android keystore secrets not set; will build debug APK"
+          fi
+
+      - name: Install dependencies & sync Capacitor
+        env:
+          VITE_TURN_URL: ${{ secrets.VITE_TURN_URL }}
+          VITE_TURN_USERNAME: ${{ secrets.VITE_TURN_USERNAME }}
+          VITE_TURN_CREDENTIAL: ${{ secrets.VITE_TURN_CREDENTIAL }}
+        run: |
+          npm ci
+          npm run build
+          npx cap sync android
+
+      - name: Build Android APK
+        working-directory: client-3d/android
+        run: |
+          chmod +x gradlew
+          if [ "${{ steps.keystore.outputs.signed }}" = "true" ]; then
+            ./gradlew assembleRelease --no-daemon
+          else
+            ./gradlew assembleDebug --no-daemon
+          fi
+
+      - name: Prepare APK artifact
+        run: |
+          mkdir -p ci-apk
+          if [ "${{ steps.keystore.outputs.signed }}" = "true" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk ci-apk/bervic-study-center-release.apk
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk ci-apk/bervic-study-center-debug.apk
+          fi
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: client-3d/ci-apk/*.apk
+          if-no-files-found: error
+
+      - name: Push Android APK to itch.io (if BUTLER_API_KEY secret is set)
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+          ITCH_PROJECT: ${{ vars.ITCH_PROJECT || env.ITCH_PROJECT_DEFAULT }}
+          VERSION_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_version || github.run_number }}
+        run: |
+          if [ -z "$BUTLER_API_KEY" ]; then
+            echo "BUTLER_API_KEY secret not set; skipping itch.io push."
+            exit 0
+          fi
+          curl -L -o "$RUNNER_TEMP/butler.zip" "https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default"
+          unzip -q "$RUNNER_TEMP/butler.zip" -d "$RUNNER_TEMP/butler"
+          chmod +x "$RUNNER_TEMP/butler/butler"
+          "$RUNNER_TEMP/butler/butler" -V
+          "$RUNNER_TEMP/butler/butler" push ci-apk "${ITCH_PROJECT}:android" --userversion "$VERSION_TAG"
+
+  publish-github-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [build-windows, build-android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-files/*.exe
+            release-files/*.apk
+          generate_release_notes: true
