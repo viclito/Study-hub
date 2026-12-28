@@ -615,6 +615,9 @@ export default function App() {
   const [tickets, setTickets] = useState<DoubtTicket[]>([]);
   const [roomGroups, setRoomGroups] = useState<RoomGroupSession[]>(INITIAL_ROOM_GROUPS);
   const [activeMeetingId, setActiveMeetingId] = useState<string | null>(null);
+  const [dismissedJoinReqKeys, setDismissedJoinReqKeys] = useState<Set<string>>(() => new Set());
+  const [decidingJoinReqKey, setDecidingJoinReqKey] = useState<string | null>(null);
+  const seenJoinReqKeysRef = useRef<Set<string>>(new Set());
   const [activeFriendCallRoom, setActiveFriendCallRoom] = useState<{
     callId?: string;
     targetUserId?: string;
@@ -1814,6 +1817,8 @@ export default function App() {
     setRoomGroups([]);
     setTickets([]);
     setActiveMeetingId(null);
+    setDismissedJoinReqKeys(new Set());
+    seenJoinReqKeysRef.current.clear();
     setStompStatus('offline');
     setSocialUnreadMessages(0);
     setSocialPendingRequests(0);
@@ -3093,6 +3098,204 @@ export default function App() {
     );
   };
 
+  const hostPendingJoinItems = useMemo(() => {
+    const out: Array<{ group: RoomGroupSession; req: RoomGroupSession['pendingRequests'][number]; key: string }> = [];
+    for (const g of roomGroups) {
+      if (g.myStatus !== 'HOST') continue;
+      for (const r of g.pendingRequests) {
+        if (r.state === 'PENDING') {
+          out.push({ group: g, req: r, key: `${g.id}:${r.userId}` });
+        }
+      }
+    }
+    return out;
+  }, [roomGroups]);
+
+  useEffect(() => {
+    const currentKeys = new Set(hostPendingJoinItems.map((x) => x.key));
+    for (const item of hostPendingJoinItems) {
+      if (!seenJoinReqKeysRef.current.has(item.key)) {
+        seenJoinReqKeysRef.current.add(item.key);
+        const kindLabel = item.group.kind === 'CO_STUDY' ? 'Co-Study' : 'Meeting';
+        showLobbyAlertNotification(
+          `${item.req.name} wants to join`,
+          `${kindLabel} · ${item.group.title}`,
+          false,
+        );
+      }
+    }
+    for (const k of Array.from(seenJoinReqKeysRef.current)) {
+      if (!currentKeys.has(k)) {
+        seenJoinReqKeysRef.current.delete(k);
+      }
+    }
+  }, [hostPendingJoinItems]);
+
+  const activeHostJoinPrompt = useMemo(() => {
+    if (!enteredLobby) return null;
+    for (const item of hostPendingJoinItems) {
+      if (dismissedJoinReqKeys.has(item.key)) continue;
+      if (modal === 'costudy-access' && item.group.kind === 'CO_STUDY') continue;
+      if (modal === 'meeting-access' && item.group.kind === 'MEETING') continue;
+      return item;
+    }
+    return null;
+  }, [enteredLobby, hostPendingJoinItems, dismissedJoinReqKeys, modal]);
+
+  const renderHostJoinRequestPrompt = () => {
+    if (!activeHostJoinPrompt) return null;
+    const { group, req, key } = activeHostJoinPrompt;
+    const isFull = group.approvedMembers.length >= group.maxMembers;
+    const kindLabel = group.kind === 'CO_STUDY' ? 'Co-Study' : 'Private Meeting';
+    const busy = decidingJoinReqKey === key;
+    const remainingCount = hostPendingJoinItems.filter((x) => !dismissedJoinReqKeys.has(x.key)).length;
+    return (
+      <div
+        role="dialog"
+        aria-label="Join request"
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 130,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 16,
+          pointerEvents: 'none',
+        }}
+      >
+        <div
+          style={{
+            pointerEvents: 'auto',
+            width: 'min(360px, 92vw)',
+            background: 'linear-gradient(180deg, #FFFDF7 0%, #F7F1E2 100%)',
+            border: '2px solid #F5AA08',
+            borderRadius: 22,
+            padding: '16px 16px 14px',
+            boxShadow: '0 20px 52px rgba(30, 33, 31, 0.34)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 12,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 12,
+                background: 'rgba(245, 170, 8, 0.2)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <Users size={19} color="#9C6D00" />
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 14.5, fontWeight: 800, color: '#1E211F', lineHeight: 1.25 }}>
+                {req.name} wants to join
+              </div>
+              <div style={{ fontSize: 12, fontWeight: 600, color: '#5A5D57', marginTop: 2 }}>
+                {kindLabel} · {group.title} ({group.approvedMembers.length}/{group.maxMembers})
+                {remainingCount > 1 ? ` · +${remainingCount - 1} waiting` : ''}
+              </div>
+              {isFull && (
+                <div style={{ fontSize: 11, fontWeight: 700, color: '#B5403B', marginTop: 3 }}>
+                  Room is full — accepting adds 1 extra chair automatically.
+                </div>
+              )}
+            </div>
+            <button
+              onClick={() =>
+                setDismissedJoinReqKeys((prev) => {
+                  const next = new Set(prev);
+                  next.add(key);
+                  return next;
+                })
+              }
+              aria-label="Hide for now"
+              style={{
+                border: 'none',
+                background: 'rgba(44,48,46,0.08)',
+                color: '#3F4441',
+                borderRadius: '50%',
+                width: 26,
+                height: 26,
+                fontSize: 15,
+                fontWeight: 700,
+                cursor: 'pointer',
+                flexShrink: 0,
+              }}
+            >
+              ×
+            </button>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              disabled={busy}
+              onClick={async () => {
+                setDecidingJoinReqKey(key);
+                try {
+                  await handleDecideRequest(group.id, req.userId, false, false);
+                  showToast(`Declined ${req.name}`);
+                } finally {
+                  setDecidingJoinReqKey((cur) => (cur === key ? null : cur));
+                }
+              }}
+              style={{
+                flex: 1,
+                border: '1px solid rgba(44,48,46,0.14)',
+                borderRadius: 999,
+                padding: '10px 12px',
+                fontSize: 13,
+                fontWeight: 800,
+                background: '#FFFFFF',
+                color: '#3F4441',
+                cursor: busy ? 'wait' : 'pointer',
+                opacity: busy ? 0.65 : 1,
+              }}
+            >
+              Decline
+            </button>
+            <button
+              disabled={busy}
+              onClick={async () => {
+                setDecidingJoinReqKey(key);
+                try {
+                  await handleDecideRequest(group.id, req.userId, true, true);
+                  showToast(
+                    isFull
+                      ? `Accepted ${req.name} & added 1 chair!`
+                      : `Accepted ${req.name} into ${group.title}!`,
+                  );
+                } finally {
+                  setDecidingJoinReqKey((cur) => (cur === key ? null : cur));
+                }
+              }}
+              style={{
+                flex: 1.4,
+                border: 'none',
+                borderRadius: 999,
+                padding: '10px 14px',
+                fontSize: 13,
+                fontWeight: 800,
+                background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+                color: '#1E211F',
+                cursor: busy ? 'wait' : 'pointer',
+                opacity: busy ? 0.65 : 1,
+                boxShadow: '0 4px 12px rgba(245, 170, 8, 0.28)',
+              }}
+            >
+              {busy ? 'Saving...' : isFull ? 'Accept & Add Chair' : 'Accept'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   const renderCallOverlays = () => (
     <>
       {outgoingCall && (
@@ -3108,6 +3311,7 @@ export default function App() {
           onDecline={handleDeclineIncomingCall}
         />
       )}
+      {renderHostJoinRequestPrompt()}
       {renderMorningAlarmPrompt()}
     </>
   );
@@ -4159,6 +4363,8 @@ export default function App() {
                   setNavMenu(null);
                   setSeatedSpot(null);
                   setActiveMeetingId(null);
+    setDismissedJoinReqKeys(new Set());
+    seenJoinReqKeysRef.current.clear();
                   setWalkGoal(null);
                   setIdleInRoomSeconds(0);
                   setIsSessionActive(false);
@@ -4516,6 +4722,8 @@ export default function App() {
           onLeaveMeeting={() => {
             const leftId = activeMeetingId;
             setActiveMeetingId(null);
+    setDismissedJoinReqKeys(new Set());
+    seenJoinReqKeysRef.current.clear();
             setWalkGoal({ x: -2.6, z: 11.2, token: Date.now() });
             if (leftId && authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
               leaveRoomGroupApi(authSession.accessToken, leftId).catch(() => {});
@@ -4663,6 +4871,8 @@ export default function App() {
             }
             const leftId = activeMeetingId;
             setActiveMeetingId(null);
+    setDismissedJoinReqKeys(new Set());
+    seenJoinReqKeysRef.current.clear();
             setModal(null);
             setWalkGoal({ x: -2.6, z: 11.2, token: Date.now() });
             if (leftId && authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {

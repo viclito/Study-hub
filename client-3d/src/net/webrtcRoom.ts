@@ -287,13 +287,21 @@ export class StompWebRtcRoom {
       signalChain: Promise.resolve(),
     };
 
-    // Always advertise audio sendrecv transceiver so audio flows both ways even when mic starts muted
+    // Pre-add both audio and video sendrecv transceivers so camera/screen share works
+    // in either direction (laptop -> mobile, mobile -> laptop) without late-track renegotiation races.
     try {
       pc.addTransceiver('audio', { direction: 'sendrecv' });
     } catch {
       // Fallback handled by syncTracksToPc
     }
-    void this.syncTracksToPc(pc).catch(() => {});
+    try {
+      pc.addTransceiver('video', { direction: 'sendrecv' });
+    } catch {
+      // Fallback handled by syncTracksToPc
+    }
+    entry.signalChain = entry.signalChain
+      .then(() => this.syncTracksToPc(pc))
+      .catch(() => {});
 
     pc.onicecandidate = (ev) => {
       if (ev.candidate && this.stomp.connected && !this.closed) {
@@ -447,6 +455,7 @@ export class StompWebRtcRoom {
       try {
         await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
         entry.ignoreOffer = false;
+        await this.syncTracksToPc(pc);
         for (const c of entry.pendingIce.splice(0)) {
           await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
         }
@@ -513,6 +522,7 @@ export class StompWebRtcRoom {
       const aTracks = entry.audioStream.getAudioTracks();
       const vTracks = entry.videoStream.getVideoTracks();
       // Emit fresh MediaStream snapshots so React <audio>/<video> effects always re-run .play()
+      const showVideo = vTracks.length > 0 && (entry.camOn || entry.screenOn);
       list.push({
         userId,
         displayName: entry.displayName,
@@ -520,7 +530,7 @@ export class StompWebRtcRoom {
         camOn: entry.camOn,
         screenOn: entry.screenOn,
         audioStream: aTracks.length > 0 ? new MediaStream(aTracks) : null,
-        videoStream: vTracks.length > 0 && (entry.camOn || entry.screenOn) ? new MediaStream(vTracks) : null,
+        videoStream: showVideo ? new MediaStream(vTracks) : null,
       });
     }
     this.onPeersChange(list);

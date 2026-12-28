@@ -4,8 +4,10 @@ import {
   CheckCircle2,
   Eraser,
   LogOut,
+  Maximize2,
   Mic,
   MicOff,
+  Minimize2,
   MonitorUp,
   Pen,
   Send,
@@ -438,7 +440,7 @@ function useRoomMedia(opts: {
     }
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
       setMediaError(
-        'Screen sharing is not supported inside the mobile app yet. Use Camera to show your notes instead.',
+        'Phone screen sharing isn’t supported inside the Android app yet — you can view others’ shared screens here, or tap Camera to show your notes.',
       );
       return;
     }
@@ -508,37 +510,98 @@ function StreamVideo({
   muted,
   mirror,
   style,
+  onExpand,
+  expandLabel,
 }: {
   stream: MediaStream | null;
   muted?: boolean;
   mirror?: boolean;
   style?: React.CSSProperties;
+  onExpand?: () => void;
+  expandLabel?: string;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
-    if (ref.current) {
-      ref.current.srcObject = stream;
-      if (stream) {
-        void ref.current.play().catch(() => {});
-      }
+    const el = ref.current;
+    if (!el) return;
+    el.srcObject = stream;
+    if (stream) {
+      void el.play().catch(() => {});
     }
   }, [stream]);
   return (
-    <video
-      ref={ref}
-      autoPlay
-      playsInline
-      muted={muted}
+    <div
+      onClick={onExpand}
+      role={onExpand ? 'button' : undefined}
+      tabIndex={onExpand ? 0 : undefined}
+      aria-label={onExpand ? `Expand ${expandLabel ?? 'video'} to full screen` : undefined}
+      onKeyDown={
+        onExpand
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onExpand();
+              }
+            }
+          : undefined
+      }
       style={{
+        position: 'relative',
         width: '100%',
         height: '100%',
-        objectFit: mirror ? 'cover' : 'contain',
-        transform: mirror ? 'scaleX(-1)' : undefined,
+        cursor: onExpand ? 'zoom-in' : undefined,
         background: '#1e2428',
         borderRadius: 10,
-        ...style,
+        overflow: 'hidden',
       }}
-    />
+    >
+      <video
+        ref={ref}
+        autoPlay
+        playsInline
+        muted={muted}
+        style={{
+          width: '100%',
+          height: '100%',
+          objectFit: mirror ? 'cover' : 'contain',
+          transform: mirror ? 'scaleX(-1)' : undefined,
+          background: '#1e2428',
+          borderRadius: 10,
+          display: 'block',
+          ...style,
+        }}
+      />
+      {onExpand && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onExpand();
+          }}
+          title="Full screen"
+          aria-label={`Full screen ${expandLabel ?? 'video'}`}
+          style={{
+            position: 'absolute',
+            top: 6,
+            right: 6,
+            border: '1px solid rgba(255,255,255,0.28)',
+            background: 'rgba(18, 22, 26, 0.68)',
+            color: '#fff',
+            borderRadius: 8,
+            padding: '5px 7px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 4,
+            fontSize: 10.5,
+            fontWeight: 700,
+            cursor: 'pointer',
+            zIndex: 2,
+          }}
+        >
+          <Maximize2 size={13} />
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -716,11 +779,134 @@ export function DoubtWhiteboardModal({
   }, [amAllowedToSpeak, media]);
 
   const remoteScreenPeer = media.remotePeers.find((rp) => rp.screenOn && rp.videoStream) ?? null;
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
   useEffect(() => {
     if (media.screenOn || remoteScreenPeer) setStageTab('screen');
     else setStageTab('board');
   }, [media.screenOn, remoteScreenPeer?.userId]);
+
+  const expandedMedia = (() => {
+    if (!expandedKey) return null;
+    if (expandedKey === 'local-screen' && media.screenOn) {
+      return {
+        stream: media.screenStreamRef.current,
+        label: 'Your Screen',
+        mirror: false,
+      };
+    }
+    if (expandedKey === 'local-cam' && media.camOn) {
+      return {
+        stream: media.camStreamRef.current,
+        label: 'Your Camera',
+        mirror: true,
+      };
+    }
+    if (expandedKey.startsWith('remote-screen-')) {
+      const uid = expandedKey.slice('remote-screen-'.length);
+      const rp = media.remotePeers.find((p) => p.userId === uid && p.screenOn && p.videoStream);
+      if (rp) {
+        return {
+          stream: rp.videoStream,
+          label: `${rp.displayName}'s Screen`,
+          mirror: false,
+        };
+      }
+    }
+    if (expandedKey.startsWith('remote-cam-')) {
+      const uid = expandedKey.slice('remote-cam-'.length);
+      const rp = media.remotePeers.find((p) => p.userId === uid && p.videoStream);
+      if (rp) {
+        return {
+          stream: rp.videoStream,
+          label: `${rp.displayName}'s Camera`,
+          mirror: false,
+        };
+      }
+    }
+    return null;
+  })();
+
+  useEffect(() => {
+    if (!expandedMedia) {
+      if (expandedKey) setExpandedKey(null);
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExpandedKey(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [expandedMedia, expandedKey]);
+
+  const renderFullscreenOverlay = () => {
+    if (!expandedMedia) return null;
+    return (
+      <div
+        role="dialog"
+        aria-label={expandedMedia.label}
+        onClick={() => setExpandedKey(null)}
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 140,
+          background: '#0D1114',
+          display: 'flex',
+          flexDirection: 'column',
+          paddingTop: 'env(safe-area-inset-top, 0px)',
+          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+        }}
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            padding: '10px 14px',
+            background: 'rgba(13, 17, 20, 0.94)',
+            borderBottom: '1px solid rgba(255,255,255,0.1)',
+          }}
+        >
+          <span style={{ color: '#fff', fontSize: 13.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {expandedMedia.label}
+          </span>
+          <button
+            type="button"
+            onClick={() => setExpandedKey(null)}
+            style={{
+              border: '1px solid rgba(255,255,255,0.28)',
+              background: 'rgba(255,255,255,0.14)',
+              color: '#fff',
+              borderRadius: 999,
+              padding: '6px 12px',
+              fontSize: 12,
+              fontWeight: 700,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 5,
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            <Minimize2 size={14} /> Exit Full Screen
+          </button>
+        </div>
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{ flex: 1, minHeight: 0, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+        >
+          <StreamVideo
+            stream={expandedMedia.stream}
+            muted
+            mirror={expandedMedia.mirror}
+            style={{ borderRadius: 0, background: '#0D1114', objectFit: 'contain' }}
+          />
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div
@@ -947,7 +1133,13 @@ export function DoubtWhiteboardModal({
                 <div style={{ flex: 1, minHeight: 240, borderRadius: 16, overflow: 'hidden', border: '1.5px solid var(--terracotta)' }}>
                   <StreamVideo
                     stream={media.screenOn ? media.screenStreamRef.current : remoteScreenPeer?.videoStream ?? null}
-                    muted={media.screenOn}
+                    muted
+                    expandLabel={media.screenOn ? 'Your Screen' : `${remoteScreenPeer?.displayName}'s Screen`}
+                    onExpand={() =>
+                      setExpandedKey(
+                        media.screenOn ? 'local-screen' : `remote-screen-${remoteScreenPeer?.userId}`,
+                      )
+                    }
                   />
                 </div>
               ) : (
@@ -974,13 +1166,28 @@ export function DoubtWhiteboardModal({
             >
               {media.camOn && (
                 <div style={{ height: 128, borderRadius: 12, overflow: 'hidden', flexShrink: 0 }}>
-                  <StreamVideo stream={media.camStreamRef.current} muted mirror />
+                  <StreamVideo
+                    stream={media.camStreamRef.current}
+                    muted
+                    mirror
+                    expandLabel="Your Camera"
+                    onExpand={() => setExpandedKey('local-cam')}
+                  />
                 </div>
               )}
               {media.remotePeers.filter((rp) => rp.videoStream).map((rp) => (
                 <div key={rp.userId} style={{ height: 128, borderRadius: 12, overflow: 'hidden', flexShrink: 0, position: 'relative' }}>
-                  <StreamVideo stream={rp.videoStream} />
-                  <span style={{ position: 'absolute', bottom: 6, left: 8, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 6 }}>
+                  <StreamVideo
+                    stream={rp.videoStream}
+                    muted
+                    expandLabel={rp.screenOn ? `${rp.displayName}'s Screen` : `${rp.displayName}'s Camera`}
+                    onExpand={() =>
+                      setExpandedKey(
+                        rp.screenOn ? `remote-screen-${rp.userId}` : `remote-cam-${rp.userId}`,
+                      )
+                    }
+                  />
+                  <span style={{ position: 'absolute', bottom: 6, left: 8, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 6, pointerEvents: 'none' }}>
                     {rp.displayName}
                   </span>
                 </div>
@@ -1168,7 +1375,13 @@ export function DoubtWhiteboardModal({
                 <div style={{ flex: 1, minHeight: 260, borderRadius: 12, overflow: 'hidden', border: '1.5px solid var(--terracotta)' }}>
                   <StreamVideo
                     stream={media.screenOn ? media.screenStreamRef.current : remoteScreenPeer?.videoStream ?? null}
-                    muted={media.screenOn}
+                    muted
+                    expandLabel={media.screenOn ? 'Your Screen' : `${remoteScreenPeer?.displayName}'s Screen`}
+                    onExpand={() =>
+                      setExpandedKey(
+                        media.screenOn ? 'local-screen' : `remote-screen-${remoteScreenPeer?.userId}`,
+                      )
+                    }
                   />
                 </div>
               ) : (
@@ -1189,13 +1402,28 @@ export function DoubtWhiteboardModal({
             >
               {media.camOn && (
                 <div style={{ height: 118, borderRadius: 10, overflow: 'hidden', flexShrink: 0 }}>
-                  <StreamVideo stream={media.camStreamRef.current} muted mirror />
+                  <StreamVideo
+                    stream={media.camStreamRef.current}
+                    muted
+                    mirror
+                    expandLabel="Your Camera"
+                    onExpand={() => setExpandedKey('local-cam')}
+                  />
                 </div>
               )}
               {media.remotePeers.filter((rp) => rp.videoStream).map((rp) => (
                 <div key={rp.userId} style={{ height: 118, borderRadius: 10, overflow: 'hidden', flexShrink: 0, position: 'relative' }}>
-                  <StreamVideo stream={rp.videoStream} />
-                  <span style={{ position: 'absolute', bottom: 6, left: 8, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 6 }}>
+                  <StreamVideo
+                    stream={rp.videoStream}
+                    muted
+                    expandLabel={rp.screenOn ? `${rp.displayName}'s Screen` : `${rp.displayName}'s Camera`}
+                    onExpand={() =>
+                      setExpandedKey(
+                        rp.screenOn ? `remote-screen-${rp.userId}` : `remote-cam-${rp.userId}`,
+                      )
+                    }
+                  />
+                  <span style={{ position: 'absolute', bottom: 6, left: 8, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 6, pointerEvents: 'none' }}>
                     {rp.displayName}
                   </span>
                 </div>
@@ -1418,6 +1646,7 @@ export function DoubtWhiteboardModal({
           </div>
         )}
       </div>
+      {renderFullscreenOverlay()}
     </div>
   );
 }
