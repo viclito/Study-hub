@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
@@ -107,7 +107,7 @@ const SHARED_SHADOW_MAT = new THREE.MeshBasicMaterial({
 
 const DEFAULT_SKIN_RGB = new THREE.Color(DEFAULT_AVATAR.skinTone);
 
-export function Avatar3D({
+export const Avatar3D = memo(function Avatar3D({
   config = DEFAULT_AVATAR,
   moving = false,
   seated = false,
@@ -214,6 +214,15 @@ export function Avatar3D({
     activeNameRef.current = targetName;
   }, [moving, seated, lying, actions, phaseOffset]);
 
+  const skinTone = config.skinTone;
+  const hairColor = config.hairColor;
+  const outfitColor = config.outfitColor;
+  const jacketLowerColor = config.jacketLowerColor;
+  const pantsColor = config.pantsColor;
+  const shoeAccentColor = config.shoeAccentColor;
+  const sareeDesign = config.sareeDesign;
+  const anarkaliDesign = config.anarkaliDesign;
+
   useEffect(() => {
     const applyTintable = (names: string[], hex: string, defaultHex: string, keepDefaultColorFactor = false) => {
       const isDefault = hex.toLowerCase() === defaultHex.toLowerCase();
@@ -243,7 +252,7 @@ export function Avatar3D({
 
     // Skin: keep painted facial makeup/blush intact, tint relative to default peach tone
     const baseSkinColor = new THREE.Color(genderDefaults.skinTone);
-    const skinHex = config.skinTone || genderDefaults.skinTone;
+    const skinHex = skinTone || genderDefaults.skinTone;
     const isDefaultSkin = skinHex.toLowerCase() === genderDefaults.skinTone.toLowerCase();
     const targetSkin = new THREE.Color(skinHex);
     const relR = Math.min(1.25, targetSkin.r / Math.max(0.05, baseSkinColor.r));
@@ -262,17 +271,17 @@ export function Avatar3D({
 
     // For male_avatar.glb, Blender exported grayscale normalized maps for Hair, Jacket, and Pants,
     // so multiply by exact turnaround hex even at default!
-    applyTintable(HAIR_MATS, config.hairColor || genderDefaults.hairColor, genderDefaults.hairColor, isMale);
-    applyTintable(TOP_MATS, config.outfitColor || genderDefaults.outfitColor, genderDefaults.outfitColor, isMale);
-    applyTintable(BOTTOM_MATS, config.pantsColor || genderDefaults.pantsColor, genderDefaults.pantsColor, isMale);
-    applyTintable(SHOE_MATS, config.shoeAccentColor || genderDefaults.shoeAccentColor, genderDefaults.shoeAccentColor, false);
+    applyTintable(HAIR_MATS, hairColor || genderDefaults.hairColor, genderDefaults.hairColor, isMale);
+    applyTintable(TOP_MATS, outfitColor || genderDefaults.outfitColor, genderDefaults.outfitColor, isMale);
+    applyTintable(BOTTOM_MATS, pantsColor || genderDefaults.pantsColor, genderDefaults.pantsColor, isMale);
+    applyTintable(SHOE_MATS, shoeAccentColor || genderDefaults.shoeAccentColor, genderDefaults.shoeAccentColor, false);
 
     // Anarkali live gown color + 5 couture pattern designs (keeps gold cuffs & dupatta untouched!)
     if (isAnarkali) {
       const dm = materials.get('Mat_Anarkali_Dress');
       if (dm) {
-        const dc = config.outfitColor || DEFAULT_ANARKALI_AVATAR.outfitColor;
-        const design = config.anarkaliDesign ?? 'solid';
+        const dc = outfitColor || DEFAULT_ANARKALI_AVATAR.outfitColor;
+        const design = anarkaliDesign ?? 'solid';
         const flipY = origMaps.get('Mat_Anarkali_Dress')?.flipY ?? false;
         dm.map = getAnarkaliTexture(design, dc, flipY);
         dm.color.set('#ffffff');
@@ -285,9 +294,9 @@ export function Avatar3D({
     if (isSaree) {
       const sareeMat = materials.get('Mat_Saree_Outfit');
       const tasselMat = materials.get('Mat_Saree_Tassel');
-      const sareeColor = config.outfitColor || DEFAULT_SAREE_AVATAR.outfitColor;
-      const blouseColor = config.jacketLowerColor || DEFAULT_SAREE_AVATAR.jacketLowerColor;
-      const design = config.sareeDesign ?? 'solid';
+      const sareeColor = outfitColor || DEFAULT_SAREE_AVATAR.outfitColor;
+      const blouseColor = jacketLowerColor || DEFAULT_SAREE_AVATAR.jacketLowerColor;
+      const design = sareeDesign ?? 'solid';
       if (tasselMat) {
         tasselMat.color.set(sareeColor);
         tasselMat.needsUpdate = true;
@@ -305,7 +314,22 @@ export function Avatar3D({
     return () => {
       cancelled = true;
     };
-  }, [materials, origMaps, config, genderDefaults, isMale, isSaree, isAnarkali, isRemote]);
+  }, [
+    materials,
+    origMaps,
+    genderDefaults,
+    isMale,
+    isSaree,
+    isAnarkali,
+    skinTone,
+    hairColor,
+    outfitColor,
+    jacketLowerColor,
+    pantsColor,
+    shoeAccentColor,
+    sareeDesign,
+    anarkaliDesign,
+  ]);
 
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 0.05);
@@ -351,6 +375,6 @@ export function Avatar3D({
       )}
     </group>
   );
-}
+});
 
 // Preload hero models lazily on demand when users enter the lobby

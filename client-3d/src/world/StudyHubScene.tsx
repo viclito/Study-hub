@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Environment, Html, OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
@@ -28,6 +28,20 @@ import {
   ZONE_META,
   ZoneType,
 } from './types';
+
+const IS_MOBILE_GPU =
+  typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+// Shared geometries & materials for seat rings (avoids dozens of duplicate GPU allocations)
+const SEAT_RING_GEO = new THREE.RingGeometry(0.16, 0.22, 18);
+SEAT_RING_GEO.rotateX(-Math.PI / 2);
+const SEAT_RING_MAT_OPEN = new THREE.MeshBasicMaterial({ color: '#5d8a66', transparent: true, opacity: 0.72 });
+const SEAT_RING_MAT_OCCUPIED = new THREE.MeshBasicMaterial({ color: '#c44e48', transparent: true, opacity: 0.72 });
+const SEAT_RING_MAT_MINE = new THREE.MeshBasicMaterial({ color: '#3b6e8c', transparent: true, opacity: 0.72 });
+const SEAT_RING_MAT_WAITING = new THREE.MeshBasicMaterial({ color: '#d98245', transparent: true, opacity: 0.78 });
+const REST_RING_MAT_OPEN = new THREE.MeshBasicMaterial({ color: '#5d8a66', transparent: true, opacity: 0.55 });
+const REST_RING_MAT_OCCUPIED = new THREE.MeshBasicMaterial({ color: '#c44e48', transparent: true, opacity: 0.55 });
+const REST_RING_MAT_MINE = new THREE.MeshBasicMaterial({ color: '#3b6e8c', transparent: true, opacity: 0.55 });
 
 function getFirstName(name?: string): string {
   const clean = (name ?? '').trim();
@@ -74,10 +88,10 @@ interface StudyHubSceneProps {
   onNearSeatChange: (seat: SeatSpot | null) => void;
   onStandUp: () => void;
   peerCount: number;
-  onFps: (fps: number) => void;
+  onFps?: (fps: number) => void;
 }
 
-function FloorPlanes({ onFloorClick }: { onFloorClick: (x: number, z: number) => void }) {
+const FloorPlanes = memo(function FloorPlanes({ onFloorClick }: { onFloorClick: (x: number, z: number) => void }) {
   const textures = useMemo(
     () => ({
       oakExam: createOakPlankTexture(4, 2.5),
@@ -212,9 +226,9 @@ function FloorPlanes({ onFloorClick }: { onFloorClick: (x: number, z: number) =>
       </mesh>
     </group>
   );
-}
+});
 
-function ArchitectureWalls() {
+const ArchitectureWalls = memo(function ArchitectureWalls() {
   return (
     <group>
       {WALLS.map((w, i) =>
@@ -222,12 +236,12 @@ function ArchitectureWalls() {
           <group key={i} position={w.pos}>
             <mesh>
               <boxGeometry args={w.size} />
-              <meshPhysicalMaterial
+              <meshStandardMaterial
                 color="#b8dceb"
                 transparent
                 opacity={0.34}
-                roughness={0.08}
-                metalness={0.1}
+                roughness={0.14}
+                metalness={0.08}
                 depthWrite={false}
               />
             </mesh>
@@ -259,7 +273,129 @@ function ArchitectureWalls() {
       )}
     </group>
   );
-}
+});
+
+const StaticFurniture = memo(function StaticFurniture() {
+  return (
+    <Suspense fallback={null}>
+      {FURNITURE.map((item, idx) => (
+        <GlbModel
+          key={`${item.model}-${idx}`}
+          name={item.model}
+          position={item.pos}
+          rotationY={item.rotY ?? 0}
+          scale={item.scale ?? 1}
+        />
+      ))}
+    </Suspense>
+  );
+});
+
+const RoomLabels = memo(function RoomLabels() {
+  return (
+    <>
+      {ROOM_LABELS.map((rl) => (
+        <Html key={rl.label} position={rl.pos} center distanceFactor={22} zIndexRange={[5, 0]}>
+          <div
+            style={{
+              background: 'rgba(250, 246, 240, 0.92)',
+              border: `1px solid ${rl.color}`,
+              color: rl.color,
+              borderRadius: 6,
+              padding: '2px 7px',
+              fontSize: 9.5,
+              fontWeight: 800,
+              letterSpacing: '0.07em',
+              whiteSpace: 'nowrap',
+              pointerEvents: 'none',
+            }}
+          >
+            {rl.label}
+          </div>
+        </Html>
+      ))}
+    </>
+  );
+});
+
+const RemotePeerAvatar = memo(function RemotePeerAvatar({ peer }: { peer: LivePeerState }) {
+  const groupRef = useRef<THREE.Group>(null);
+  const targetRef = useRef({ x: peer.x, z: peer.z, yaw: peer.yaw });
+  const isPeerLying = peer.state === 'SIT' && Boolean(peer.seatId?.startsWith('rest-lounger-'));
+  const targetY = isPeerLying ? 0 : peer.state === 'SIT' ? 0.04 : 0;
+
+  useEffect(() => {
+    targetRef.current.x = peer.x;
+    targetRef.current.z = peer.z;
+    targetRef.current.yaw = peer.yaw;
+  }, [peer.x, peer.z, peer.yaw]);
+
+  const mergedConfig = useMemo<AvatarConfig>(() => {
+    const peerGender = peer.avatarConfig?.gender;
+    const baseDefaults =
+      peerGender === 'male'
+        ? DEFAULT_MALE_AVATAR
+        : peerGender === 'anarkali'
+          ? DEFAULT_ANARKALI_AVATAR
+          : DEFAULT_SAREE_AVATAR;
+    return {
+      ...baseDefaults,
+      ...(peer.avatarConfig ?? {}),
+      displayName: peer.displayName,
+    };
+  }, [peer.avatarConfig, peer.displayName]);
+
+  // Smooth interpolation between 10 Hz STOMP packets so remote learners glide cleanly
+  useFrame((_, rawDt) => {
+    const g = groupRef.current;
+    if (!g) return;
+    const dt = Math.min(rawDt, 0.05);
+    const alpha = Math.min(1, dt * 10);
+    const t = targetRef.current;
+    g.position.x = THREE.MathUtils.lerp(g.position.x, t.x, alpha);
+    g.position.z = THREE.MathUtils.lerp(g.position.z, t.z, alpha);
+    g.position.y = targetY;
+    let deltaYaw = t.yaw - g.rotation.y;
+    while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
+    while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
+    g.rotation.y += deltaYaw * alpha;
+  });
+
+  return (
+    <group
+      ref={groupRef}
+      position={[peer.x, targetY, peer.z]}
+      rotation={[0, peer.yaw, 0]}
+    >
+      <Avatar3D
+        config={mergedConfig}
+        moving={peer.state === 'WALK'}
+        seated={peer.state === 'SIT' && !isPeerLying}
+        lying={isPeerLying}
+        isRemote
+        castShadow={false}
+      />
+      <Html position={[0, isPeerLying ? 1.02 : peer.state === 'SIT' ? 1.62 : 2.12, 0]} center zIndexRange={[15, 0]}>
+        <div
+          style={{
+            background: 'rgba(59, 110, 140, 0.95)',
+            color: '#fff',
+            border: '1.5px solid rgba(255,255,255,0.75)',
+            borderRadius: 999,
+            padding: '2px 9px',
+            fontSize: 11,
+            fontWeight: 800,
+            whiteSpace: 'nowrap',
+            pointerEvents: 'none',
+            boxShadow: '0 3px 10px rgba(30,33,31,0.2)',
+          }}
+        >
+          {getFirstName(peer.displayName)}
+        </div>
+      </Html>
+    </group>
+  );
+});
 
 function PlayerRig({
   avatarConfig,
@@ -664,9 +800,11 @@ function PlayerRig({
       const desired = desiredVecRef.current.set(pos.current.x, 1.0, pos.current.z);
       const diff = diffVecRef.current
         .subVectors(desired, controlsRef.current.target)
-        .multiplyScalar(Math.min(1, dt * 6.0));
-      controlsRef.current.target.add(diff);
-      camera.position.add(diff);
+        .multiplyScalar(Math.min(1, dt * 8.0));
+      if (diff.lengthSq() > 1e-6) {
+        controlsRef.current.target.add(diff);
+        camera.position.add(diff);
+      }
       controlsRef.current.update();
     }
 
@@ -789,7 +927,7 @@ function PlayerRig({
   );
 }
 
-function DynamicCoStudyGroups({ roomGroups }: { roomGroups: RoomGroupSession[] }) {
+const DynamicCoStudyGroups = memo(function DynamicCoStudyGroups({ roomGroups }: { roomGroups: RoomGroupSession[] }) {
   const coStudyGroups = useMemo(
     () => roomGroups.filter((g) => g.kind === 'CO_STUDY'),
     [roomGroups],
@@ -817,16 +955,10 @@ function DynamicCoStudyGroups({ roomGroups }: { roomGroups: RoomGroupSession[] }
                   />
                 )}
                 <mesh
+                  geometry={SEAT_RING_GEO}
+                  material={idx < memberCount ? SEAT_RING_MAT_MINE : SEAT_RING_MAT_OPEN}
                   position={[ch.position[0], ch.spawnModel ? 0.50 : 0.52, ch.position[2]]}
-                  rotation={[-Math.PI / 2, 0, 0]}
-                >
-                  <ringGeometry args={[0.16, 0.22, 24]} />
-                  <meshBasicMaterial
-                    color={idx < memberCount ? '#3b6e8c' : '#5d8a66'}
-                    transparent
-                    opacity={0.72}
-                  />
-                </mesh>
+                />
               </group>
             ))}
             {group && (
@@ -853,9 +985,9 @@ function DynamicCoStudyGroups({ roomGroups }: { roomGroups: RoomGroupSession[] }
       })}
     </group>
   );
-}
+});
 
-function MeetingRoomPrivacyShell({
+const MeetingRoomPrivacyShell = memo(function MeetingRoomPrivacyShell({
   activeMeeting,
   isLobbyLecturer,
   allMeetings,
@@ -923,7 +1055,7 @@ function MeetingRoomPrivacyShell({
       {/* Frosted north privacy curtain along glass divider Z = +6.0 */}
       <mesh position={[-15.5, 1.3, 6.08]}>
         <boxGeometry args={[22.6, 2.48, 0.08]} />
-        <meshPhysicalMaterial
+        <meshStandardMaterial
           color="#c5d2dc"
           transparent
           opacity={0.96}
@@ -934,7 +1066,7 @@ function MeetingRoomPrivacyShell({
       {/* Frosted east privacy screen along Lobby side X = -4.08 */}
       <mesh position={[-4.08, 1.3, 11.0]}>
         <boxGeometry args={[0.08, 2.48, 9.7]} />
-        <meshPhysicalMaterial
+        <meshStandardMaterial
           color="#c5d2dc"
           transparent
           opacity={0.95}
@@ -945,7 +1077,7 @@ function MeetingRoomPrivacyShell({
       {/* Frosted south cutaway privacy apron so camera still sees architectural outline cleanly */}
       <mesh position={[-15.5, 1.65, 15.92]}>
         <boxGeometry args={[22.7, 1.7, 0.08]} />
-        <meshPhysicalMaterial
+        <meshStandardMaterial
           color="#c5d2dc"
           transparent
           opacity={0.92}
@@ -995,10 +1127,17 @@ function MeetingRoomPrivacyShell({
       </group>
     </group>
   );
-}
+});
 
-export function StudyHubScene(props: StudyHubSceneProps) {
+export const StudyHubScene = memo(function StudyHubScene(props: StudyHubSceneProps) {
   const walkGoalRef = useRef<{ x: number; z: number; token: number } | null>(null);
+  const handleFloorClick = useCallback((x: number, z: number) => {
+    walkGoalRef.current = { x, z, token: Date.now() };
+  }, []);
+  const allMeetings = useMemo(
+    () => props.roomGroups.filter((g) => g.kind === 'MEETING'),
+    [props.roomGroups],
+  );
   const activeMeeting =
     props.activeMeetingId
       ? props.roomGroups.find(
@@ -1064,11 +1203,11 @@ export function StudyHubScene(props: StudyHubSceneProps) {
 
   return (
     <Canvas
-      dpr={[1, 1.5]}
-      shadows="percentage"
+      dpr={IS_MOBILE_GPU ? [1, 1.15] : [1, 1.5]}
+      shadows={IS_MOBILE_GPU ? true : 'percentage'}
       camera={{ position: [0, 15.5, 25.5], fov: 44 }}
       gl={{
-        antialias: true,
+        antialias: !IS_MOBILE_GPU,
         powerPreference: 'high-performance',
         toneMapping: THREE.ACESFilmicToneMapping,
         toneMappingExposure: 1.06,
@@ -1078,13 +1217,13 @@ export function StudyHubScene(props: StudyHubSceneProps) {
       <color attach="background" args={['#e9e2d4']} />
       <fog attach="fog" args={['#e9e2d4', 46, 98]} />
 
-      <hemisphereLight args={['#f6fbff', '#b99b78', 0.72]} />
+      <hemisphereLight args={['#f6fbff', '#b99b78', IS_MOBILE_GPU ? 0.9 : 0.72]} />
       <directionalLight
         position={[22, 34, 20]}
-        intensity={1.55}
+        intensity={IS_MOBILE_GPU ? 1.45 : 1.55}
         color="#fff4de"
         castShadow
-        shadow-mapSize={[2048, 2048]}
+        shadow-mapSize={IS_MOBILE_GPU ? [1024, 1024] : [2048, 2048]}
         shadow-camera-left={-34}
         shadow-camera-right={42}
         shadow-camera-top={24}
@@ -1098,26 +1237,11 @@ export function StudyHubScene(props: StudyHubSceneProps) {
       <pointLight position={[33.0, 2.5, 11.0]} intensity={4.2} distance={12} color="#e5f2eb" />
       <pointLight position={[-15.0, 2.8, 0.8]} intensity={4.0} distance={12} color="#fff2dc" />
 
-      <Environment preset="apartment" environmentIntensity={0.28} />
+      {!IS_MOBILE_GPU && <Environment preset="apartment" environmentIntensity={0.28} />}
 
-      <FloorPlanes
-        onFloorClick={(x, z) => {
-          walkGoalRef.current = { x, z, token: Date.now() };
-        }}
-      />
+      <FloorPlanes onFloorClick={handleFloorClick} />
       <ArchitectureWalls />
-
-      <Suspense fallback={null}>
-        {FURNITURE.map((item, idx) => (
-          <GlbModel
-            key={`${item.model}-${idx}`}
-            name={item.model}
-            position={item.pos}
-            rotationY={item.rotY ?? 0}
-            scale={item.scale ?? 1}
-          />
-        ))}
-      </Suspense>
+      <StaticFurniture />
 
       {/* Seat availability markers placed directly on actual 3D chair seats (hide private Meeting Room & dynamic Co-Study seats) */}
       {SEATS.filter(
@@ -1136,14 +1260,18 @@ export function StudyHubScene(props: StudyHubSceneProps) {
             key={seat.seatId}
             position={[seat.position[0], seat.zone === 'LOUNGE' || seat.zone === 'REST_ROOM' ? 0.52 : 0.50, seat.position[2]]}
           >
-            <mesh rotation={[-Math.PI / 2, 0, 0]}>
-              <ringGeometry args={[0.16, 0.22, 24]} />
-              <meshBasicMaterial
-                color={isWaitingDoubt ? '#d98245' : isMine ? '#3b6e8c' : isOccupied ? '#c44e48' : '#5d8a66'}
-                transparent
-                opacity={0.72}
-              />
-            </mesh>
+            <mesh
+              geometry={SEAT_RING_GEO}
+              material={
+                isWaitingDoubt
+                  ? SEAT_RING_MAT_WAITING
+                  : isMine
+                    ? SEAT_RING_MAT_MINE
+                    : isOccupied
+                      ? SEAT_RING_MAT_OCCUPIED
+                      : SEAT_RING_MAT_OPEN
+              }
+            />
             {isWaitingDoubt && (
               <Html position={[0, 1.8, 0]} center zIndexRange={[5, 0]}>
                 <div
@@ -1169,26 +1297,7 @@ export function StudyHubScene(props: StudyHubSceneProps) {
         );
       })}
 
-      {ROOM_LABELS.map((rl) => (
-        <Html key={rl.label} position={rl.pos} center distanceFactor={22} zIndexRange={[5, 0]}>
-          <div
-            style={{
-              background: 'rgba(250, 246, 240, 0.86)',
-              border: `1px solid ${rl.color}`,
-              color: rl.color,
-              borderRadius: 6,
-              padding: '2px 7px',
-              fontSize: 9.5,
-              fontWeight: 800,
-              letterSpacing: '0.07em',
-              whiteSpace: 'nowrap',
-              pointerEvents: 'none',
-            }}
-          >
-            {rl.label}
-          </div>
-        </Html>
-      ))}
+      <RoomLabels />
 
       <Suspense fallback={null}>
         <DynamicCoStudyGroups roomGroups={props.roomGroups} />
@@ -1207,16 +1316,10 @@ export function StudyHubScene(props: StudyHubSceneProps) {
                 rotationY={bed.modelRotY}
               />
               <mesh
+                geometry={SEAT_RING_GEO}
+                material={isMine ? REST_RING_MAT_MINE : isOccupied ? REST_RING_MAT_OCCUPIED : REST_RING_MAT_OPEN}
                 position={[bed.seat.position[0], 0.44, bed.seat.position[2]]}
-                rotation={[-Math.PI / 2, 0, 0]}
-              >
-                <ringGeometry args={[0.16, 0.22, 24]} />
-                <meshBasicMaterial
-                  color={isMine ? '#3b6e8c' : isOccupied ? '#c44e48' : '#5d8a66'}
-                  transparent
-                  opacity={0.55}
-                />
-              </mesh>
+              />
             </group>
           );
         })}
@@ -1237,16 +1340,10 @@ export function StudyHubScene(props: StudyHubSceneProps) {
                 />
               )}
               <mesh
+                geometry={SEAT_RING_GEO}
+                material={isMine ? SEAT_RING_MAT_MINE : isOccupied ? SEAT_RING_MAT_OCCUPIED : SEAT_RING_MAT_OPEN}
                 position={[ov.seat.position[0], ov.seat.zone === 'LOUNGE' || ov.seat.zone === 'REST_ROOM' ? 0.52 : 0.50, ov.seat.position[2]]}
-                rotation={[-Math.PI / 2, 0, 0]}
-              >
-                <ringGeometry args={[0.16, 0.22, 24]} />
-                <meshBasicMaterial
-                  color={isMine ? '#3b6e8c' : isOccupied ? '#c44e48' : '#5d8a66'}
-                  transparent
-                  opacity={0.72}
-                />
-              </mesh>
+              />
             </group>
           );
         })}
@@ -1254,65 +1351,19 @@ export function StudyHubScene(props: StudyHubSceneProps) {
 
       <Suspense fallback={null}>
         <MeetingRoomPrivacyShell
-        activeMeeting={activeMeeting}
-        isLobbyLecturer={Boolean(props.isLobbyLecturer)}
-        allMeetings={props.roomGroups.filter((g) => g.kind === 'MEETING')}
-      />
+          activeMeeting={activeMeeting}
+          isLobbyLecturer={Boolean(props.isLobbyLecturer)}
+          allMeetings={allMeetings}
+        />
       </Suspense>
 
       {/* Real STOMP-synchronized multiplayer learners only (zero computer/bot avatars) */}
       <Suspense fallback={null}>
-        {props.livePeers.map((peer) => {
-          const peerGender = peer.avatarConfig?.gender;
-          const baseDefaults =
-            peerGender === 'male'
-              ? DEFAULT_MALE_AVATAR
-              : peerGender === 'anarkali'
-                ? DEFAULT_ANARKALI_AVATAR
-                : DEFAULT_SAREE_AVATAR;
-          const mergedConfig: AvatarConfig = {
-            ...baseDefaults,
-            ...(peer.avatarConfig ?? {}),
-            displayName: peer.displayName,
-          };
-          const isPeerLying = peer.state === 'SIT' && Boolean(peer.seatId?.startsWith('rest-lounger-'));
-          return (
-            <group
-              key={peer.userId}
-              position={[peer.x, isPeerLying ? 0 : peer.state === 'SIT' ? 0.04 : 0, peer.z]}
-              rotation={[0, peer.yaw, 0]}
-            >
-              <Avatar3D
-                config={mergedConfig}
-                moving={peer.state === 'WALK'}
-                seated={peer.state === 'SIT' && !isPeerLying}
-                lying={isPeerLying}
-                isRemote
-                castShadow={false}
-              />
-              <Html position={[0, isPeerLying ? 1.02 : peer.state === 'SIT' ? 1.62 : 2.12, 0]} center zIndexRange={[15, 0]}>
-                <div
-                  style={{
-                    background: 'rgba(59, 110, 140, 0.95)',
-                    color: '#fff',
-                    border: '1.5px solid rgba(255,255,255,0.75)',
-                    borderRadius: 999,
-                    padding: '2px 9px',
-                    fontSize: 11,
-                    fontWeight: 800,
-                    whiteSpace: 'nowrap',
-                    pointerEvents: 'none',
-                    boxShadow: '0 3px 10px rgba(30,33,31,0.2)',
-                  }}
-                >
-                  {getFirstName(peer.displayName)}
-                </div>
-              </Html>
-            </group>
-          );
-        })}
+        {props.livePeers.map((peer) => (
+          <RemotePeerAvatar key={peer.userId} peer={peer} />
+        ))}
       </Suspense>
-      <FpsReporter onFps={props.onFps} />
+      {props.onFps && <FpsReporter onFps={props.onFps} />}
 
       <PlayerRig
         avatarConfig={props.avatarConfig}
@@ -1339,4 +1390,4 @@ export function StudyHubScene(props: StudyHubSceneProps) {
       />
     </Canvas>
   );
-}
+});

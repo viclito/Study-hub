@@ -41,10 +41,10 @@ body,
 }
 
 .hud-pill {
-  background: rgba(255, 252, 247, 0.92);
+  background: rgba(255, 252, 247, 0.96);
   border: 1.5px solid var(--border);
   border-radius: 14px;
-  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(30, 33, 31, 0.08);
 }
 
 button {

@@ -443,7 +443,6 @@ export default function App() {
     }
   }, [unlockedInviteCodes]);
   const [crowdPeers, setCrowdPeers] = useState(0); // Real multiplayer only (no fake system avatars)
-  const [liveFps, setLiveFps] = useState<number | null>(null);
   const [avatarConfig, setAvatarConfig] = useState<AvatarConfig>(() => {
     try {
       const saved = window.localStorage.getItem('studyhub_avatar_v3');
@@ -2956,9 +2955,32 @@ export default function App() {
     );
   };
 
-  const waitingBoothIds = new Set(
-    tickets.filter((t) => t.status === 'WAITING').map((t) => t.boothId),
+  const waitingBoothIds = useMemo(
+    () => new Set(tickets.filter((t) => t.status === 'WAITING').map((t) => t.boothId)),
+    [tickets],
   );
+  const handleJoystickChange = useCallback((dx: number, dy: number) => {
+    joystickRef.current.x = dx;
+    joystickRef.current.y = dy;
+  }, []);
+  const handleApproachLecturerDoor = useCallback(() => {
+    if (isActiveHallLecturer || invitedToLecturerRoom) return;
+    if (speakRequestPending) {
+      showToast('Waiting for lecturer to accept your request...');
+      return;
+    }
+    setShowLecturerPrompt(true);
+  }, [isActiveHallLecturer, invitedToLecturerRoom, speakRequestPending, showToast]);
+  const handleLecturerDenied = useCallback(() => {
+    showToast('Lecturers only — only this lobby’s lecturer can enter.');
+  }, [showToast]);
+  const handleApproachMeetingDoor = useCallback(() => {
+    setModal('meeting-access');
+  }, []);
+  const handleStandUp = useCallback(() => {
+    setSeatedSpot(null);
+    setIsSessionActive(false);
+  }, []);
   const meta = ZONE_META[zone];
   const pendingCoStudyCount = roomGroups
     .filter((g) => g.kind === 'CO_STUDY' && g.myStatus === 'HOST')
@@ -3306,27 +3328,16 @@ export default function App() {
         isLobbyLecturer={isActiveHallLecturer}
         allowLecturerRoomVisit={invitedToLecturerRoom}
         isLecturerPresentInRoom={Boolean(lecturerInRoomPeer)}
-        onApproachLecturerDoor={() => {
-          if (isActiveHallLecturer || invitedToLecturerRoom) return;
-          if (speakRequestPending) {
-            showToast('Waiting for lecturer to accept your request...');
-            return;
-          }
-          setShowLecturerPrompt(true);
-        }}
-        onLecturerDenied={() => showToast('Lecturers only — only this lobby’s lecturer can enter.')}
+        onApproachLecturerDoor={handleApproachLecturerDoor}
+        onLecturerDenied={handleLecturerDenied}
         onPlayerMove={handlePlayerMove}
         onAutoSitArrive={sitAt}
         onActivity={handleActivity}
-        onApproachMeetingDoor={() => setModal('meeting-access')}
+        onApproachMeetingDoor={handleApproachMeetingDoor}
         onZoneChange={setZone}
         onNearSeatChange={setNearSeat}
-        onStandUp={() => {
-          setSeatedSpot(null);
-          setIsSessionActive(false);
-        }}
+        onStandUp={handleStandUp}
         peerCount={crowdPeers}
-        onFps={setLiveFps}
       />
 
       {/* Top Diegetic HUD Pills */}
@@ -3546,11 +3557,7 @@ export default function App() {
             zIndex: 20,
           }}
         >
-          <VirtualJoystick
-            onChange={(dx, dy) => {
-              joystickRef.current = { x: dx, y: dy };
-            }}
-          />
+          <VirtualJoystick onChange={handleJoystickChange} />
         </div>
       )}
 
@@ -4340,11 +4347,10 @@ export default function App() {
             alignItems: 'center',
             gap: 4,
             padding: '5px 6px',
-            background: 'rgba(255, 255, 255, 0.90)',
+            background: 'rgba(255, 255, 255, 0.96)',
             borderRadius: 999,
             border: '1px solid rgba(44, 48, 46, 0.08)',
             boxShadow: '0 10px 28px rgba(30, 33, 31, 0.12)',
-            backdropFilter: 'blur(12px)',
           }}
         >
           <button

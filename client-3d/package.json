@@ -1,7 +1,7 @@
 {
   "name": "studyhub-3d",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "bervic Study Center — 3D virtual study rooms, exams, and focus tracking",
   "author": "bervic",
   "main": "electron/main.cjs",
