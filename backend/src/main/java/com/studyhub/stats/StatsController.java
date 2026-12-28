@@ -66,7 +66,8 @@ public class StatsController {
                         e.getTotalMarks(),
                         e.getDurationSeconds(),
                         e.getExamDate().toString(),
-                        e.getCreatedAtMs()
+                        e.getCreatedAtMs(),
+                        parseSubjects(e.getSubjectsJson())
                 ))
                 .toList();
 
@@ -117,9 +118,16 @@ public class StatsController {
             @AuthenticationPrincipal AuthenticatedUser principal,
             @Valid @RequestBody ExamResultRequest req
     ) {
-        LocalDate date = req.date() == null || req.date().isBlank()
-                ? LocalDate.now()
-                : LocalDate.parse(req.date());
+        LocalDate date;
+        try {
+            date = req.date() == null || req.date().isBlank()
+                    ? LocalDate.now()
+                    : LocalDate.parse(req.date());
+        } catch (java.time.format.DateTimeParseException ex) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "Invalid date format");
+        }
+        double clampedMarks = Math.min(req.marksObtained(), req.totalMarks());
         long createdAtMs = req.createdAt() > 0 ? req.createdAt() : System.currentTimeMillis();
 
         UserExamResultEntity entity = examRepo
@@ -129,19 +137,31 @@ public class StatsController {
                         principal.userId(),
                         req.id(),
                         req.examName().trim(),
-                        req.marksObtained(),
+                        clampedMarks,
                         req.totalMarks(),
                         Math.max(0, req.durationSeconds()),
                         date,
                         createdAtMs
                 ));
 
+        List<SubjectScoreDto> cleanSubjects = req.subjects() == null
+                ? List.of()
+                : req.subjects().stream()
+                        .filter(s -> s != null && s.subject() != null && !s.subject().isBlank() && s.totalMarks() > 0 && s.marksObtained() >= 0)
+                        .map(s -> new SubjectScoreDto(
+                                s.subject().trim(),
+                                Math.min(s.marksObtained(), s.totalMarks()),
+                                s.totalMarks()
+                        ))
+                        .toList();
+
         entity.setExamName(req.examName().trim());
-        entity.setMarksObtained(req.marksObtained());
+        entity.setMarksObtained(clampedMarks);
         entity.setTotalMarks(req.totalMarks());
         entity.setDurationSeconds(Math.max(0, req.durationSeconds()));
         entity.setExamDate(date);
         entity.setCreatedAtMs(createdAtMs);
+        entity.setSubjectsJson(writeSubjects(cleanSubjects));
         examRepo.save(entity);
 
         return new ExamResultDto(
@@ -151,7 +171,8 @@ public class StatsController {
                 entity.getTotalMarks(),
                 entity.getDurationSeconds(),
                 entity.getExamDate().toString(),
-                entity.getCreatedAtMs()
+                entity.getCreatedAtMs(),
+                cleanSubjects
         );
     }
 
@@ -182,6 +203,34 @@ public class StatsController {
         }
     }
 
+    private List<SubjectScoreDto> parseSubjects(String json) {
+        if (json == null || json.isBlank()) return List.of();
+        try {
+            List<SubjectScoreDto> list = objectMapper.readValue(
+                    json,
+                    new TypeReference<List<SubjectScoreDto>>() {}
+            );
+            return list == null ? List.of() : list;
+        } catch (Exception ex) {
+            return List.of();
+        }
+    }
+
+    private String writeSubjects(List<SubjectScoreDto> subjects) {
+        if (subjects == null || subjects.isEmpty()) return "[]";
+        try {
+            return objectMapper.writeValueAsString(subjects);
+        } catch (Exception ex) {
+            return "[]";
+        }
+    }
+
+    public record SubjectScoreDto(
+            String subject,
+            double marksObtained,
+            double totalMarks
+    ) {}
+
     public record DailyStatDto(
             String date,
             int focusSeconds,
@@ -196,7 +245,8 @@ public class StatsController {
             double totalMarks,
             int durationSeconds,
             String date,
-            long createdAt
+            long createdAt,
+            List<SubjectScoreDto> subjects
     ) {}
 
     public record UserStatsResponse(
@@ -218,6 +268,7 @@ public class StatsController {
             @Positive double totalMarks,
             @PositiveOrZero int durationSeconds,
             String date,
-            long createdAt
+            long createdAt,
+            List<SubjectScoreDto> subjects
     ) {}
 }

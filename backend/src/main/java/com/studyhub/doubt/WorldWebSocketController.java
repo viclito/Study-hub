@@ -159,15 +159,15 @@ public class WorldWebSocketController {
         UserEntity student = userRepository.findById(studentId).orElse(null);
         if (student == null) return;
 
-        String targetLecturerId = payload.targetUserId();
+        String targetLecturerId = null;
         try {
             UUID hallUuid = UUID.fromString(hallId);
             Optional<StudyHallEntity> maybeHall = hallRepository.findById(hallUuid);
-            if (maybeHall.isPresent() && maybeHall.get().getCreatedBy() != null) {
+            if (maybeHall.isPresent() && "ACTIVE".equals(maybeHall.get().getStatus()) && maybeHall.get().getCreatedBy() != null) {
                 targetLecturerId = maybeHall.get().getCreatedBy().toString();
             }
         } catch (IllegalArgumentException ignored) {
-            // Non-UUID hall id — fall back to client-supplied lecturer id
+            return;
         }
         if (targetLecturerId == null || targetLecturerId.isBlank()) {
             return;
@@ -200,7 +200,7 @@ public class WorldWebSocketController {
                     "SPEAK_REQUEST",
                     studentName + " wants to speak",
                     msg,
-                    true,
+                    false,
                     Map.of("hallId", hallId, "senderId", studentId.toString(), "senderName", studentName)
             );
         } catch (IllegalArgumentException ignored) {
@@ -252,7 +252,7 @@ public class WorldWebSocketController {
                             ? "Lecturer " + lecturerName + " accepted your request"
                             : "Lecturer " + lecturerName + " declined for now",
                     msg,
-                    accepted,
+                    false,
                     Map.of("hallId", hallId, "senderName", lecturerName)
             );
         } catch (IllegalArgumentException ignored) {
@@ -275,18 +275,21 @@ public class WorldWebSocketController {
     }
 
     private UserEntity requireLobbyLecturer(UUID senderId, String hallId) {
+        if (senderId == null || hallId == null || hallId.isBlank()) {
+            return null;
+        }
         UserEntity user = userRepository.findById(senderId).orElse(null);
         if (user == null || user.getRole() != UserRole.STAFF) {
             return null;
         }
         try {
             UUID hallUuid = UUID.fromString(hallId);
-            Optional<StudyHallEntity> maybeHall = hallRepository.findById(hallUuid);
-            if (maybeHall.isPresent() && !senderId.equals(maybeHall.get().getCreatedBy())) {
+            StudyHallEntity hall = hallRepository.findById(hallUuid).orElse(null);
+            if (hall == null || !"ACTIVE".equals(hall.getStatus()) || !senderId.equals(hall.getCreatedBy())) {
                 return null;
             }
         } catch (IllegalArgumentException ignored) {
-            // Non-UUID local/client lobby id — still require STAFF role checked above
+            return null;
         }
         return user;
     }

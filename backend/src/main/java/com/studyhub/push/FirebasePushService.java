@@ -120,10 +120,10 @@ public class FirebasePushService {
                 FirebaseMessaging.getInstance().send(msgBuilder.build());
             } catch (FirebaseMessagingException ex) {
                 MessagingErrorCode code = ex.getMessagingErrorCode();
-                if (code == MessagingErrorCode.UNREGISTERED || code == MessagingErrorCode.INVALID_ARGUMENT) {
+                if (code == MessagingErrorCode.UNREGISTERED) {
                     tokenRepository.deleteById(entry.getToken());
                 } else {
-                    log.warn("FCM send failed for user {}: {}", userId, ex.getMessage());
+                    log.warn("FCM send failed for user {} ({}): {}", userId, code, ex.getMessage());
                 }
             } catch (Exception ex) {
                 log.warn("Unexpected FCM send error for user {}: {}", userId, ex.getMessage());

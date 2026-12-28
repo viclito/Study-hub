@@ -28,13 +28,18 @@ public class FriendshipEntity {
     protected FriendshipEntity() {}
 
     public FriendshipEntity(UUID a, UUID b) {
-        if (a.compareTo(b) <= 0) {
+        if (compareUnsigned(a, b) <= 0) {
             this.userLowId = a;
             this.userHighId = b;
         } else {
             this.userLowId = b;
             this.userHighId = a;
         }
+    }
+
+    public static int compareUnsigned(UUID a, UUID b) {
+        int hi = Long.compareUnsigned(a.getMostSignificantBits(), b.getMostSignificantBits());
+        return hi != 0 ? hi : Long.compareUnsigned(a.getLeastSignificantBits(), b.getLeastSignificantBits());
     }
 
     @PrePersist

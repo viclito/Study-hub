@@ -50,6 +50,7 @@ const LOCAL_SEATS_BY_MODEL: Record<string, LocalSeatDef[]> = {
   reception_desk: [{ lx: 0, lz: -0.68, targetX: 0, targetZ: 0.4, seatY: 0.04 }],
   co_study_chair: [{ lx: 0, lz: 0, targetX: 0, targetZ: 1.0, seatY: 0.04 }],
   beanbag: [{ lx: 0, lz: -0.05, targetX: 0, targetZ: -1.0, seatY: -0.08 }],
+  rest_lounger: [{ lx: 0, lz: 0.04, targetX: 0, targetZ: -1.0, seatY: 0.12 }],
 };
 
 // Spacious 55m × 32m floorplan (X: -27..+28, Z: -16..+16) with wide airy aisles
@@ -127,17 +128,25 @@ export const FURNITURE: FurniturePlacement[] = [
   { model: 'plant', pos: [-25.2, 0, 7.6] },
   { model: 'plant', pos: [-5.6, 0, 14.4] },
 
-  // Resting Lounge (X: +4..+28, Z: +6..+16)
+  // Resting Lounge (X: +4..+28, Z: +6..+16) — Tea & Short Break Zone (break timer runs)
   { model: 'beanbag', pos: [7.6, 0, 9.8], rotY: 0.4, seatPrefix: 'lounge-beanbag-1', seatZone: 'LOUNGE' },
   { model: 'beanbag', pos: [10.0, 0, 11.0], rotY: -0.3, seatPrefix: 'lounge-beanbag-2', seatZone: 'LOUNGE' },
   { model: 'beanbag', pos: [8.0, 0, 13.0], rotY: 1.2, seatPrefix: 'lounge-beanbag-3', seatZone: 'LOUNGE' },
   { model: 'sofa', pos: [16.0, 0, 8.6], rotY: Math.PI, seatPrefix: 'lounge-sofa-n', seatZone: 'LOUNGE' },
   { model: 'sofa', pos: [16.0, 0, 13.2], rotY: 0, seatPrefix: 'lounge-sofa-s', seatZone: 'LOUNGE' },
-  { model: 'coffee_counter', pos: [23.6, 0, 13.0], rotY: -Math.PI / 2 },
-  { model: 'vending_machine', pos: [26.2, 0, 8.0], rotY: -Math.PI / 2 },
-  { model: 'vending_machine', pos: [26.2, 0, 9.6], rotY: -Math.PI / 2 },
+  { model: 'coffee_counter', pos: [22.8, 0, 14.3], rotY: 0 },
+  { model: 'vending_machine', pos: [26.2, 0, 7.6], rotY: -Math.PI / 2 },
+  { model: 'vending_machine', pos: [26.2, 0, 9.2], rotY: -Math.PI / 2 },
   { model: 'plant', pos: [5.6, 0, 14.2] },
   { model: 'plant', pos: [21.2, 0, 7.4] },
+
+  // Dedicated Rest Room (X: +28..+38, Z: +6..+16) — Total Long Rest (all timers paused)
+  // Sleeping beds are spawned dynamically edge-to-edge via computeRestRoomBeds() so the bed
+  // extends automatically to match how many characters enter the Rest Room!
+  { model: 'beanbag', pos: [36.6, 0, 10.6], rotY: -Math.PI / 2, seatPrefix: 'rest-beanbag-1', seatZone: 'REST_ROOM' },
+  { model: 'beanbag', pos: [36.6, 0, 12.6], rotY: -Math.PI / 2, seatPrefix: 'rest-beanbag-2', seatZone: 'REST_ROOM' },
+  { model: 'plant', pos: [29.0, 0, 7.2] },
+  { model: 'plant', pos: [29.0, 0, 14.8] },
 ];
 
 export const SEATS: SeatSpot[] = FURNITURE.flatMap((item) => {
@@ -172,10 +181,17 @@ const H_LOW = 0.85;
 const T = 0.3;
 
 export const WALLS: WallSegment[] = [
-  // Outer walls: X -27..+28 (55m), Z -16..+16 (32m)
+  // Outer walls: X -27..+28 (55m), Z -16..+16 (32m) + East Rest Room wing (X +28..+38, Z +6..+16)
   { pos: [0.5, H / 2, -16.0], size: [55.3, H, T], kind: 'solid' },
   { pos: [-27.0, H / 2, 0], size: [T, H, 32.3], kind: 'solid' },
-  { pos: [28.0, H / 2, 0], size: [T, H, 32.3], kind: 'solid' },
+  { pos: [28.0, H / 2, -5.0], size: [T, H, 22.3], kind: 'solid' },
+  // Partition: Resting Lounge / Rest Room (X = +28.0, doorway Z +10.5..+13.5)
+  { pos: [28.0, H / 2, 8.25], size: [T, H, 4.5], kind: 'solid' },
+  { pos: [28.0, H / 2, 14.85], size: [T, H, 2.6], kind: 'solid' },
+  // Rest Room outer perimeter (X: +28..+38, Z: +6..+16)
+  { pos: [33.0, H / 2, 6.0], size: [10.3, H, T], kind: 'solid' },
+  { pos: [38.0, H / 2, 11.0], size: [T, H, 10.3], kind: 'solid' },
+  { pos: [33.0, H_LOW / 2, 16.0], size: [10.3, H_LOW, T], kind: 'low' },
 
   // South cutaway wall with wide glass entrance doors
   { pos: [-15.5, H_LOW / 2, 16.0], size: [23.0, H_LOW, T], kind: 'low' },
@@ -279,6 +295,43 @@ export function computeCoStudyChairs(areaId: string, totalCount: number): Dynami
   });
 }
 
+export interface DynamicRestBedSpot {
+  seat: SeatSpot;
+  modelPos: [number, number, number];
+  modelRotY: number;
+}
+
+/**
+ * Generates an extendable side-by-side Rest Room bed row that grows dynamically
+ * with the number of characters resting inside the Rest Room.
+ * North wall holds bays 1..8 (headboards flush along Z=6.4); bays 9..16 extend along Z=15.6.
+ */
+export function computeRestRoomBeds(occupantCount: number): DynamicRestBedSpot[] {
+  const totalBeds = Math.max(2, occupantCount + 1);
+  const spacing = 0.96;
+  const startX = 30.0;
+  return Array.from({ length: totalBeds }, (_, i) => {
+    const tier = Math.floor(i / 8);
+    const col = i % 8;
+    const isSouth = tier % 2 === 1;
+    // Keep North row along Z=7.4, South row along Z=14.6, any extra rows tucked inside X>=31.2 clear of doorway & beanbags
+    const fx = tier >= 2 ? 31.4 + col * 0.94 : startX + col * spacing;
+    const fz = tier >= 2 ? (isSouth ? 12.6 : 9.6) : isSouth ? 14.6 : 7.4;
+    const modelRotY = isSouth ? 0 : Math.PI;
+    const yaw = isSouth ? Math.PI : 0;
+    return {
+      seat: {
+        seatId: `rest-lounger-${i + 1}`,
+        zone: 'REST_ROOM',
+        position: [fx, 0, fz],
+        yaw,
+      },
+      modelPos: [fx, 0, fz],
+      modelRotY,
+    };
+  });
+}
+
 export const ROOM_LABELS: { label: string; pos: [number, number, number]; color: string }[] = [
   { label: 'EXAM HALL', pos: [-15.2, 0.04, -14.4], color: '#c44e48' },
   { label: 'QUIET STUDY CENTER', pos: [14.0, 0.04, -14.4], color: '#3b6e8c' },
@@ -286,6 +339,7 @@ export const ROOM_LABELS: { label: string; pos: [number, number, number]; color:
   { label: 'CO-STUDY BOOTHS', pos: [15.5, 0.04, -1.6], color: '#5d8a66' },
   { label: 'GROUP MEETING ROOM', pos: [-15.5, 0.04, 14.5], color: '#3b6e8c' },
   { label: 'RESTING LOUNGE', pos: [16.0, 0.04, 7.2], color: '#c7952d' },
+  { label: 'REST ROOM (TIMER PAUSED)', pos: [33.0, 0.04, 11.0], color: '#566b61' },
   { label: 'LECTURER ROOM', pos: [0.0, 0.04, -12.4], color: '#7a4f7d' },
 ];
 
@@ -392,7 +446,7 @@ export function createOverflowSeatForZone(
     // Exact conference_table grid alignment (1.2m column spacing, +/-0.98m north/south flanks!)
     const colsX = [-17.9, -13.1, -19.1, -11.9];
     const fx = colsX[overflowIdx % colsX.length];
-    const north = Math.floor(overflowIdx / 2) % 2 === 0;
+    const north = Math.floor(overflowIdx / colsX.length) % 2 === 0;
     const fz = 11.0 + (north ? -0.98 : 0.98);
     const yaw = north ? 0 : Math.PI;
     return {
@@ -408,10 +462,28 @@ export function createOverflowSeatForZone(
     };
   }
 
+  if (zone === 'REST_ROOM') {
+    const isNorth = overflowIdx % 2 === 0;
+    const fz = isNorth ? 7.8 : 14.2;
+    const fx = 31.2 + (Math.floor(overflowIdx / 2) % 3) * 2.2;
+    const rotY = isNorth ? Math.PI : 0;
+    return {
+      seat: {
+        seatId: `rest-lounger-extra-${displayNumber}`,
+        zone: 'REST_ROOM',
+        position: [fx, 0.12, fz + (isNorth ? -0.04 : 0.04)],
+        yaw: rotY,
+      },
+      model: 'rest_lounger',
+      modelPos: [fx, 0, fz],
+      modelRotY: rotY,
+    };
+  }
+
   // LOUNGE: exact aligned sofa pair matching existing sofas at X=16.0, Z=[8.6, 13.2]!
   const isNorth = overflowIdx % 2 === 0;
   const fz = isNorth ? 8.6 : 13.2;
-  const fx = 19.2 + Math.floor(overflowIdx / 4) * 3.2;
+  const fx = 19.2 + Math.floor(overflowIdx / 2) * 3.0;
   const rotY = isNorth ? Math.PI : 0;
   return {
     seat: {

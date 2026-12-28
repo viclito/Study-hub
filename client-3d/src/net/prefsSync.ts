@@ -53,18 +53,26 @@ export function planToCloudPayload(plan: DailyStudyPlan | null): Partial<CloudUs
 }
 
 export function cloudPayloadToPlan(prefs: CloudUserPreferences): DailyStudyPlan | null {
-  if (!prefs.planStartTime || typeof prefs.planGoalHours !== 'number') return null;
+  if (!prefs.planDate || !prefs.planStartTime || typeof prefs.planGoalHours !== 'number') return null;
   let busyBlocks: BusyBlock[] = [];
   if (prefs.planBusyBlocksJson) {
     try {
-      const parsed = JSON.parse(prefs.planBusyBlocksJson) as BusyBlock[];
-      if (Array.isArray(parsed)) busyBlocks = parsed;
+      const parsed = JSON.parse(prefs.planBusyBlocksJson) as unknown[];
+      if (Array.isArray(parsed)) {
+        busyBlocks = parsed.filter(
+          (b): b is BusyBlock =>
+            Boolean(b) &&
+            typeof b === 'object' &&
+            typeof (b as BusyBlock).start === 'string' &&
+            typeof (b as BusyBlock).end === 'string',
+        );
+      }
     } catch {
       busyBlocks = [];
     }
   }
   return {
-    date: prefs.planDate || '',
+    date: prefs.planDate,
     startTime: prefs.planStartTime,
     goalHours: prefs.planGoalHours,
     wakeMode: prefs.planWakeMode ?? 'alarm',

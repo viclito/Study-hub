@@ -241,6 +241,9 @@ public class SocialService {
         if (!actorId.equals(req.getReceiverId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the recipient can respond to this request.");
         }
+        if (!"PENDING".equals(req.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This friend request is no longer pending.");
+        }
         req.setStatus(accept ? "ACCEPTED" : "DECLINED");
         req = requestRepository.save(req);
 
@@ -263,6 +266,18 @@ public class SocialService {
         if (friendshipRepository.existsById(id)) {
             friendshipRepository.deleteById(id);
         }
+        requestRepository.findBySenderIdAndReceiverId(meId, friendId).ifPresent(r -> {
+            if ("ACCEPTED".equals(r.getStatus())) {
+                r.setStatus("DECLINED");
+                requestRepository.save(r);
+            }
+        });
+        requestRepository.findBySenderIdAndReceiverId(friendId, meId).ifPresent(r -> {
+            if ("ACCEPTED".equals(r.getStatus())) {
+                r.setStatus("DECLINED");
+                requestRepository.save(r);
+            }
+        });
         Map<String, String> payload = Map.of("friendId", friendId.toString(), "actorId", meId.toString());
         pushToUser(meId, "FRIEND_UPDATED", payload);
         pushToUser(friendId, "FRIEND_UPDATED", payload);

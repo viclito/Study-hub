@@ -65,20 +65,36 @@ public class SocialWebSocketController {
             long timestamp
     ) {}
 
+    private static final java.util.Set<String> CALL_STATUSES =
+            java.util.Set.of("ACCEPTED", "DECLINED", "CANCELLED", "MISSED");
+
     @MessageMapping("/social.call")
     public void handleFriendCall(@Payload FriendCallPayload payload, Principal principal) {
-        if (payload == null || payload.targetUserId() == null) return;
+        if (principal == null || payload == null || payload.targetUserId() == null) return;
         UUID callerId = UUID.fromString(principal.getName());
-        if (!friendshipRepository.areFriends(callerId, payload.targetUserId())) {
-            return;
-        }
-        UserEntity caller = userRepository.findById(callerId).orElse(null);
-        String callerName = (payload.callerName() != null && !payload.callerName().isBlank())
-                ? payload.callerName().trim()
-                : (caller == null ? "Your friend" : caller.getDisplayName());
         String callId = (payload.callId() != null && !payload.callId().isBlank())
                 ? payload.callId().trim()
                 : UUID.randomUUID().toString();
+        UserEntity caller = userRepository.findById(callerId).orElse(null);
+        String callerName = (caller != null && caller.getDisplayName() != null && !caller.getDisplayName().isBlank())
+                ? caller.getDisplayName()
+                : "Your friend";
+
+        if (!friendshipRepository.areFriends(callerId, payload.targetUserId())
+                || !userRepository.existsById(payload.targetUserId())) {
+            socialService.pushToUser(
+                    callerId,
+                    "CALL_RESPONSE",
+                    new FriendCallResponseEvent(
+                            callId,
+                            payload.targetUserId(),
+                            "User",
+                            "DECLINED",
+                            Instant.now().toEpochMilli()
+                    )
+            );
+            return;
+        }
         String msg = (payload.message() != null && !payload.message().isBlank())
                 ? payload.message().trim()
                 : "Come join me in bervic Study Center!";
@@ -116,27 +132,40 @@ public class SocialWebSocketController {
 
     @MessageMapping("/social.call.respond")
     public void handleFriendCallRespond(@Payload FriendCallResponsePayload payload, Principal principal) {
-        if (payload == null || payload.targetUserId() == null || payload.callId() == null) return;
+        if (principal == null || payload == null || payload.targetUserId() == null || payload.callId() == null) return;
         UUID responderId = UUID.fromString(principal.getName());
         if (!friendshipRepository.areFriends(responderId, payload.targetUserId())) {
             return;
         }
-        UserEntity responder = userRepository.findById(responderId).orElse(null);
-        String responderName = (payload.responderName() != null && !payload.responderName().isBlank())
-                ? payload.responderName().trim()
-                : (responder == null ? "Friend" : responder.getDisplayName());
         String status = payload.status() == null ? "DECLINED" : payload.status().trim().toUpperCase();
+        if (!CALL_STATUSES.contains(status)) {
+            return;
+        }
+        UserEntity responder = userRepository.findById(responderId).orElse(null);
+        String responderName = (responder != null && responder.getDisplayName() != null && !responder.getDisplayName().isBlank())
+                ? responder.getDisplayName()
+                : "Friend";
 
         socialService.pushToUser(
                 payload.targetUserId(),
                 "CALL_RESPONSE",
                 new FriendCallResponseEvent(
-                        payload.callId(),
+                        payload.callId().trim(),
                         responderId,
                         responderName,
                         status,
                         Instant.now().toEpochMilli()
                 )
         );
+        if ("CANCELLED".equals(status) || "MISSED".equals(status) || "DECLINED".equals(status)) {
+            firebasePushService.sendToUser(
+                    payload.targetUserId(),
+                    "CALL_CANCELLED",
+                    "Call ended",
+                    responderName + " ended the call",
+                    true,
+                    Map.of("callId", payload.callId().trim())
+            );
+        }
     }
 }

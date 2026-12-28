@@ -113,7 +113,7 @@ public class CheckInAlarmReceiver extends BroadcastReceiver {
                     new AudioAttributes.Builder()
                             .setUsage("alarm".equals(mode)
                                     ? AudioAttributes.USAGE_ALARM
-                                    : AudioAttributes.USAGE_MEDIA)
+                                    : AudioAttributes.USAGE_NOTIFICATION)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                             .build());
             mp.setDataSource(context.getApplicationContext(), uri);
@@ -150,7 +150,7 @@ public class CheckInAlarmReceiver extends BroadcastReceiver {
         }
     }
 
-    public static void vibratePattern(Context context, long[] pattern, boolean repeat) {
+    public static synchronized void vibratePattern(Context context, long[] pattern, boolean repeat) {
         try {
             Vibrator v = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
             if (v == null || !v.hasVibrator()) return;

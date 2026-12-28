@@ -77,7 +77,11 @@ public class RoomGroupService {
         RoomGroupEntity group = new RoomGroupEntity(
                 UUID.randomUUID(), kind, safeTitle, hostId, safeArea, clampedCap, now);
         group.setHallId(hallId);
-        group.setOfficialRoom(officialRoom);
+        // Only STAFF users can create official staff-badged rooms
+        boolean allowOfficial = officialRoom && userRepo.findById(hostId)
+                .map(u -> u.getRole() == com.studyhub.auth.UserRole.STAFF)
+                .orElse(false);
+        group.setOfficialRoom(allowOfficial);
         if (kind == RoomGroupKind.MEETING) {
             group.setInviteCode(generateUniqueMeetingCode());
         }
@@ -123,19 +127,11 @@ public class RoomGroupService {
         }
         String query = codeOrTitle.trim();
         Optional<RoomGroupEntity> byCode = groupRepo.findByInviteCodeIgnoreCaseAndStatus(query, "OPEN");
-        RoomGroupEntity target = byCode.orElseGet(() -> {
-            String qLower = query.toLowerCase();
-            return groupRepo.findByRoomKindAndStatusOrderByCreatedAtDesc(RoomGroupKind.MEETING, "OPEN")
-                    .stream()
-                    .filter(g -> g.getTitle().trim().toLowerCase().equals(qLower)
-                            && (hallId == null || hallId.isBlank() || hallId.equals(g.getHallId())))
-                    .findFirst()
-                    .orElse(null);
-        });
+        RoomGroupEntity target = byCode.orElse(null);
         if (target == null) {
             throw new ResponseStatusException(
                     HttpStatus.NOT_FOUND,
-                    "No active invite code matched. Ask the host to share their code with you inside the app."
+                    "No active invite code matched. Ask the host to share their exact code with you."
             );
         }
         return requestJoin(target.getId(), userId);
@@ -197,8 +193,14 @@ public class RoomGroupService {
             );
         }
 
+        if (targetUserId.equals(group.getHostId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot approve or decline the host");
+        }
         RoomGroupMemberEntity member = memberRepo.findByGroupIdAndUserId(groupId, targetUserId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Join request not found"));
+        if (member.getState() != MembershipState.PENDING) {
+            return toView(group);
+        }
 
         if (approve) {
             long approvedCount = memberRepo.countByGroupIdAndState(groupId, MembershipState.APPROVED);
@@ -305,7 +307,15 @@ public class RoomGroupService {
             group.setClosedAt(Instant.now());
             return toView(groupRepo.save(group));
         }
+        String leavingName = resolveDisplayName(userId);
         memberRepo.findByGroupIdAndUserId(groupId, userId).ifPresent(memberRepo::delete);
+        List<String> nextSpeakers = group.getAllowedSpeakers().stream()
+                .filter(n -> !n.equalsIgnoreCase(leavingName))
+                .toList();
+        if (nextSpeakers.size() != group.getAllowedSpeakers().size()) {
+            group.setAllowedSpeakers(nextSpeakers);
+            group = groupRepo.save(group);
+        }
         return toView(group);
     }
 

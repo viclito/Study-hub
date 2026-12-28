@@ -15,6 +15,7 @@ import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
+import android.widget.Toast;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 import java.util.Calendar;
@@ -23,6 +24,7 @@ public class MorningAlarmReceiver extends BroadcastReceiver {
 
     public static final String ACTION_TRIGGER = "com.studyhub.app.MORNING_TRIGGER";
     public static final String ACTION_OPEN = "com.studyhub.app.MORNING_OPEN";
+    public static final String ACTION_SNOOZE_1H = "com.studyhub.app.MORNING_SNOOZE_1H";
     public static final String ACTION_SKIP = "com.studyhub.app.MORNING_SKIP";
 
     public static final int MORNING_NOTIFICATION_ID = 7410;
@@ -31,6 +33,7 @@ public class MorningAlarmReceiver extends BroadcastReceiver {
     private static final String CHANNEL_ALARM = "bervic_morning_alarm_v1";
     private static final String CHANNEL_NOTIF = "bervic_morning_notif_v1";
     private static final int REPEAT_INTERVAL_MS = 5 * 60 * 1000;
+    private static final long SNOOZE_1H_MS = 60L * 60L * 1000L;
     private static final int MAX_REPEATS = 12; // Stop nagging after ~1 hour
 
     private static void ensureChannel(Context context, boolean isAlarm) {
@@ -122,22 +125,38 @@ public class MorningAlarmReceiver extends BroadcastReceiver {
     ) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         if (!enabled) {
-            prefs.edit().putBoolean("enabled", false).putBoolean("nagging", false).putInt("repeats", 0).apply();
+            prefs.edit()
+                    .putBoolean("enabled", false)
+                    .putBoolean("nagging", false)
+                    .putInt("repeats", 0)
+                    .putLong("snoozedUntilMs", 0L)
+                    .apply();
             cancelAlarm(context);
             return;
         }
+        String normalizedMode = (mode == null || mode.isEmpty()) ? "alarm" : mode;
+        String normalizedSound = (soundId == null || soundId.isEmpty()) ? "focus_pulse" : soundId;
+        long existingSnooze = prefs.getLong("snoozedUntilMs", 0L);
+        boolean sameSchedule =
+                prefs.getBoolean("enabled", false)
+                        && prefs.getInt("hour", -1) == hour
+                        && prefs.getInt("minute", -1) == minute
+                        && normalizedMode.equals(prefs.getString("mode", "alarm"));
+        boolean keepSnooze = sameSchedule && existingSnooze > System.currentTimeMillis() + 5000L;
+
         prefs.edit()
                 .putBoolean("enabled", true)
                 .putInt("hour", hour)
                 .putInt("minute", minute)
                 .putFloat("goalHours", (float) goalHours)
-                .putString("mode", mode == null || mode.isEmpty() ? "alarm" : mode)
-                .putString("soundId", soundId == null || soundId.isEmpty() ? "focus_pulse" : soundId)
+                .putString("mode", normalizedMode)
+                .putString("soundId", normalizedSound)
                 .putBoolean("nagging", false)
                 .putInt("repeats", 0)
+                .putLong("snoozedUntilMs", keepSnooze ? existingSnooze : 0L)
                 .apply();
-        long nextMs = computeNextOccurrenceMs(hour, minute, false);
-        scheduleAt(context, nextMs, "alarm".equals(mode));
+        long nextMs = keepSnooze ? existingSnooze : computeNextOccurrenceMs(hour, minute, false);
+        scheduleAt(context, nextMs, "alarm".equals(normalizedMode));
     }
 
     public static void cancelAlarm(Context context) {
@@ -161,7 +180,11 @@ public class MorningAlarmReceiver extends BroadcastReceiver {
     public static void onAppOpened(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         if (!prefs.getBoolean("nagging", false)) return;
-        prefs.edit().putBoolean("nagging", false).putInt("repeats", 0).apply();
+        prefs.edit()
+                .putBoolean("nagging", false)
+                .putInt("repeats", 0)
+                .putLong("snoozedUntilMs", 0L)
+                .apply();
         cancelNotification(context);
         if (prefs.getBoolean("enabled", false)) {
             int hour = prefs.getInt("hour", 6);
@@ -177,8 +200,28 @@ public class MorningAlarmReceiver extends BroadcastReceiver {
         String action = intent.getAction();
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
 
+        if (ACTION_SNOOZE_1H.equals(action)) {
+            long nextAt = System.currentTimeMillis() + SNOOZE_1H_MS;
+            prefs.edit()
+                    .putBoolean("nagging", false)
+                    .putInt("repeats", 0)
+                    .putLong("snoozedUntilMs", nextAt)
+                    .apply();
+            cancelNotification(context);
+            if (prefs.getBoolean("enabled", false)) {
+                String mode = prefs.getString("mode", "alarm");
+                scheduleAt(context, nextAt, "alarm".equals(mode));
+            }
+            Toast.makeText(context, "Alarm snoozed — will ring again in 1 hour", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
         if (ACTION_SKIP.equals(action) || ACTION_OPEN.equals(action)) {
-            prefs.edit().putBoolean("nagging", false).putInt("repeats", 0).apply();
+            prefs.edit()
+                    .putBoolean("nagging", false)
+                    .putInt("repeats", 0)
+                    .putLong("snoozedUntilMs", 0L)
+                    .apply();
             cancelNotification(context);
             if (prefs.getBoolean("enabled", false)) {
                 int hour = prefs.getInt("hour", 6);
@@ -200,6 +243,7 @@ public class MorningAlarmReceiver extends BroadcastReceiver {
         if (!ACTION_TRIGGER.equals(action)) return;
         if (!prefs.getBoolean("enabled", false)) return;
 
+        prefs.edit().putLong("snoozedUntilMs", 0L).apply();
         int repeats = prefs.getInt("repeats", 0);
         int hour = prefs.getInt("hour", 6);
         int minute = prefs.getInt("minute", 0);
@@ -242,6 +286,10 @@ public class MorningAlarmReceiver extends BroadcastReceiver {
         }
         PendingIntent openPending = PendingIntent.getActivity(context, 201, openIntent, piFlags);
 
+        Intent snoozeIntent = new Intent(context, MorningAlarmReceiver.class);
+        snoozeIntent.setAction(ACTION_SNOOZE_1H);
+        PendingIntent snoozePending = PendingIntent.getBroadcast(context, 203, snoozeIntent, piFlags);
+
         Intent skipIntent = new Intent(context, MorningAlarmReceiver.class);
         skipIntent.setAction(ACTION_SKIP);
         PendingIntent skipPending = PendingIntent.getBroadcast(context, 202, skipIntent, piFlags);
@@ -251,7 +299,7 @@ public class MorningAlarmReceiver extends BroadcastReceiver {
                 : goalHours + "h goal";
         String title = repeats == 0 ? "Time to start studying!" : "Come in — study time!";
         String text = repeats == 0
-                ? "Today's target: " + goalText + ". Tap to open bervic Study Center."
+                ? "Today's target: " + goalText + ". Start now or skip 1 hr to ring again."
                 : "Reminder #" + (repeats + 1) + " · " + goalText + ". Repeats every 5 min.";
 
         NotificationCompat.Builder builder =
@@ -268,6 +316,7 @@ public class MorningAlarmReceiver extends BroadcastReceiver {
                         .setPriority(NotificationCompat.PRIORITY_MAX)
                         .setContentIntent(openPending)
                         .addAction(0, "Start now", openPending)
+                        .addAction(0, "Skip 1 hr", snoozePending)
                         .addAction(0, "Skip today", skipPending);
 
         builder.setFullScreenIntent(openPending, true);

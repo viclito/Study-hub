@@ -14,8 +14,7 @@ export async function registerDevicePushToken(accessToken: string): Promise<void
     const res = await nativePush.getFcmToken();
     const token = (res?.token ?? '').trim();
     if (!token) return;
-    window.localStorage.setItem(LAST_PUSH_TOKEN_KEY, token);
-    await fetch(`${API_BASE}/api/push/token`, {
+    const resSave = await fetch(`${API_BASE}/api/push/token`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -23,6 +22,9 @@ export async function registerDevicePushToken(accessToken: string): Promise<void
       },
       body: JSON.stringify({ token, platform: 'android' }),
     });
+    if (resSave.ok) {
+      window.localStorage.setItem(LAST_PUSH_TOKEN_KEY, token);
+    }
   } catch {
     // Offline or Firebase not configured on this build
   }

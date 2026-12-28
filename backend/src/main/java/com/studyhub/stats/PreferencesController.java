@@ -53,7 +53,7 @@ public class PreferencesController {
         if (req.planDate() != null) {
             entity.setPlanDate(req.planDate().isBlank() ? null : req.planDate().trim());
         }
-        if (req.planStartTime() != null && req.planStartTime().matches("^\\d{2}:\\d{2}$")) {
+        if (req.planStartTime() != null && req.planStartTime().matches("^([01]\\d|2[0-3]):[0-5]\\d$")) {
             entity.setPlanStartTime(req.planStartTime());
         }
         if (req.planGoalHours() != null && req.planGoalHours() >= 0.5 && req.planGoalHours() <= 18.0) {
@@ -100,7 +100,7 @@ public class PreferencesController {
         }
 
         static PreferencesDto defaults() {
-            return new PreferencesDto(30, "alarm", "focus_pulse", null, "06:00", 6.0, "alarm", "[]", false);
+            return new PreferencesDto(30, "alarm", "focus_pulse", null, null, null, null, "[]", false);
         }
     }
 }

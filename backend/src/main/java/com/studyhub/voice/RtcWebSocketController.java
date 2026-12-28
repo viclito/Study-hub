@@ -27,22 +27,39 @@ public class RtcWebSocketController {
         this.userRepository = userRepository;
     }
 
+    private static final java.util.Set<String> PRESENCE_TYPES =
+            java.util.Set.of("JOIN", "LEAVE", "MEDIA_STATE");
+    private static final java.util.Set<String> SIGNAL_TYPES =
+            java.util.Set.of("OFFER", "ANSWER", "ICE");
+    private static final java.util.regex.Pattern ROOM_KEY_PATTERN =
+            java.util.regex.Pattern.compile("^[A-Za-z0-9._:-]{1,120}$");
+
     @MessageMapping("/rtc.room.{roomKey}.presence")
     public void handlePresence(
             @DestinationVariable String roomKey,
             @Payload RtcPresencePayload payload,
             Principal principal
     ) {
-        if (roomKey == null || roomKey.isBlank() || payload == null || payload.type() == null) {
+        if (principal == null || roomKey == null || !ROOM_KEY_PATTERN.matcher(roomKey).matches()
+                || payload == null || payload.type() == null) {
             return;
         }
-        UUID userId = UUID.fromString(principal.getName());
-        String displayName = (payload.displayName() != null && !payload.displayName().isBlank())
-                ? payload.displayName().trim()
-                : userRepository.findById(userId).map(UserEntity::getDisplayName).orElse("Learner");
+        String type = payload.type().trim().toUpperCase();
+        if (!PRESENCE_TYPES.contains(type)) return;
+
+        UUID userId;
+        try {
+            userId = UUID.fromString(principal.getName());
+        } catch (IllegalArgumentException ex) {
+            return;
+        }
+        String displayName = userRepository.findById(userId)
+                .map(UserEntity::getDisplayName)
+                .filter(n -> n != null && !n.isBlank())
+                .orElse("Learner");
 
         var event = new RtcPresenceEvent(
-                payload.type().trim().toUpperCase(),
+                type,
                 roomKey,
                 userId.toString(),
                 displayName,
@@ -56,30 +73,43 @@ public class RtcWebSocketController {
 
     @MessageMapping("/rtc.signal")
     public void handleSignal(@Payload RtcSignalPayload payload, Principal principal) {
-        if (payload == null
+        if (principal == null
+                || payload == null
                 || payload.targetUserId() == null
-                || payload.targetUserId().isBlank()
                 || payload.roomKey() == null
-                || payload.roomKey().isBlank()
+                || !ROOM_KEY_PATTERN.matcher(payload.roomKey()).matches()
                 || payload.type() == null) {
             return;
         }
-        String fromUserId = principal.getName();
-        String fromName = (payload.fromName() != null && !payload.fromName().isBlank())
-                ? payload.fromName().trim()
-                : "Learner";
+        String type = payload.type().trim().toUpperCase();
+        if (!SIGNAL_TYPES.contains(type)) return;
+
+        UUID fromUserUuid;
+        UUID targetUuid;
+        try {
+            fromUserUuid = UUID.fromString(principal.getName());
+            targetUuid = UUID.fromString(payload.targetUserId().trim());
+        } catch (IllegalArgumentException ex) {
+            return;
+        }
+        if (fromUserUuid.equals(targetUuid)) return;
+
+        String fromName = userRepository.findById(fromUserUuid)
+                .map(UserEntity::getDisplayName)
+                .filter(n -> n != null && !n.isBlank())
+                .orElse("Learner");
 
         var forwarded = new RtcSignalEvent(
-                payload.type().trim().toUpperCase(),
+                type,
                 payload.roomKey(),
-                fromUserId,
+                fromUserUuid.toString(),
                 fromName,
-                payload.targetUserId().trim(),
+                targetUuid.toString(),
                 payload.sdp(),
                 payload.candidate(),
                 Instant.now().toEpochMilli()
         );
-        messaging.convertAndSend("/topic/user." + payload.targetUserId().trim() + ".rtc", forwarded);
+        messaging.convertAndSend("/topic/user." + targetUuid + ".rtc", forwarded);
     }
 
     public record RtcPresencePayload(

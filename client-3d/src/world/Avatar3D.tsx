@@ -11,6 +11,7 @@ interface Avatar3DProps {
   config?: AvatarConfig;
   moving?: boolean;
   seated?: boolean;
+  lying?: boolean;
   raisingHand?: boolean;
   holdingCoffee?: boolean;
   holdingBook?: boolean;
@@ -110,6 +111,7 @@ export function Avatar3D({
   config = DEFAULT_AVATAR,
   moving = false,
   seated = false,
+  lying = false,
   previewSpin = false,
   isRemote = false,
   phaseOffset = 0,
@@ -191,7 +193,7 @@ export function Avatar3D({
   }, [mixer, cloneRoot, materials]);
 
   useEffect(() => {
-    const targetName = seated ? 'Sit' : moving ? 'Walk' : 'Idle';
+    const targetName = lying ? 'Idle' : seated ? 'Sit' : moving ? 'Walk' : 'Idle';
     if (activeNameRef.current === targetName) return;
 
     const next = actions.get(targetName) ?? actions.get('Idle');
@@ -210,7 +212,7 @@ export function Avatar3D({
       next.play();
     }
     activeNameRef.current = targetName;
-  }, [moving, seated, actions, phaseOffset]);
+  }, [moving, seated, lying, actions, phaseOffset]);
 
   useEffect(() => {
     const applyTintable = (names: string[], hex: string, defaultHex: string, keepDefaultColorFactor = false) => {
@@ -334,8 +336,13 @@ export function Avatar3D({
 
   return (
     <group ref={rootRef}>
-      <primitive object={cloneRoot} />
-      {isRemote && !castShadow && (
+      <group
+        position={lying ? [0, 0.54, 0.8] : [0, 0, 0]}
+        rotation={lying ? [-Math.PI / 2, 0, 0] : [0, 0, 0]}
+      >
+        <primitive object={cloneRoot} />
+      </group>
+      {isRemote && !castShadow && !lying && (
         <mesh
           geometry={SHARED_SHADOW_GEO}
           material={SHARED_SHADOW_MAT}

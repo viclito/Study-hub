@@ -1,0 +1,25 @@
+# Calm Rest Room Daybed Lounger with Bolster & Sage Throw
+legs = [
+  cyl(0.032, 0.16, segs=16, z0=0.0, at=(lx, ly, 0))
+  for (lx, ly) in [(-0.38, -0.84), (0.38, -0.84), (-0.38, 0.84), (0.38, 0.84)]
+] | mat("oak_warm", color=(0.56, 0.39, 0.24), roughness=0.5)
+
+frame = box(0.92, 2.02, 0.10, z0=0.16)
+  | bevel(top_rim, 0.02, segs=2)
+  | mat("oak_warm", color=(0.56, 0.39, 0.24), roughness=0.5)
+
+headboard = box(0.92, 0.10, 0.38, z0=0.26, at=(0, -0.96, 0))
+  | bevel(top_rim, 0.025, segs=2)
+  | mat("oak_warm", color=(0.56, 0.39, 0.24), roughness=0.5)
+
+mattress = box(0.86, 1.92, 0.16, z0=0.26, at=(0, 0.02, 0))
+  | bevel(top_rim, 0.04, segs=2)
+  | mat("linen_cream", color=(0.94, 0.91, 0.84), roughness=0.88)
+
+bolster = box(0.78, 0.34, 0.18, z0=0.42, at=(0, -0.74, 0))
+  | bevel(top_rim, 0.055, segs=2)
+  | mat("sage_pillow", color=(0.48, 0.60, 0.55), roughness=0.86)
+
+blanket = box(0.88, 0.56, 0.045, z0=0.42, at=(0, 0.56, 0))
+  | bevel(top_rim, 0.018, segs=2)
+  | mat("sage_throw", color=(0.41, 0.53, 0.48), roughness=0.9)

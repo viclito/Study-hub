@@ -109,6 +109,18 @@ async function readErrorMessage(res: Response, fallback: string): Promise<string
   }
 }
 
+function isJwtExpired(token: string): boolean {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return false;
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const json = JSON.parse(atob(b64)) as { exp?: number };
+    return typeof json.exp === 'number' && json.exp * 1000 <= Date.now() + 5000;
+  } catch {
+    return false;
+  }
+}
+
 export function loadSavedAuthSession(): AuthSession | null {
   try {
     const raw =
@@ -116,7 +128,12 @@ export function loadSavedAuthSession(): AuthSession | null {
       window.sessionStorage.getItem(AUTH_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as AuthSession;
-    return parsed?.accessToken && parsed?.user?.id ? parsed : null;
+    if (!parsed?.accessToken || !parsed?.user?.id) return null;
+    if (isJwtExpired(parsed.accessToken)) {
+      clearAuthSession();
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -329,10 +346,11 @@ export async function updateHallApi(
 }
 
 export async function archiveHallApi(token: string, id: string): Promise<void> {
-  await fetch(`${API_BASE}/api/halls/${id}`, {
+  const res = await fetch(`${API_BASE}/api/halls/${id}`, {
     method: 'DELETE',
     headers: { Authorization: `Bearer ${token}` },
   });
+  if (!res.ok) throw new Error(`Archive hall failed (${res.status})`);
 }
 
 export interface LobbyMemberDto {
@@ -557,6 +575,7 @@ export function connectStudyHubStomp(
         }
       });
     },
+    onDisconnect: () => handlers.onStatus('offline'),
     onWebSocketClose: () => handlers.onStatus('offline'),
     onStompError: () => handlers.onStatus('offline'),
   });

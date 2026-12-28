@@ -46,7 +46,7 @@ export const DEFAULT_SOUND_ID: CheckInSoundId = 'focus_pulse';
 export const CHECK_IN_RESPONSE_SECONDS = 60;
 
 export function isCheckInEligibleZone(zone: ZoneType, activeMeetingId: string | null): boolean {
-  if (activeMeetingId) return false;
+  if (activeMeetingId && zone === 'MEETING_ROOM') return false;
   return zone === 'STUDY_CENTER' || zone === 'DOUBT_CENTER' || zone === 'CO_STUDY';
 }
 
@@ -151,6 +151,17 @@ export function startCheckInAlert(
 ): void {
   if (mode === 'silent') return;
   try {
+    if (
+      mode === 'vibrate' &&
+      typeof navigator !== 'undefined' &&
+      typeof navigator.vibrate === 'function'
+    ) {
+      navigator.vibrate([260, 120, 260]);
+    }
+    if (mode === 'vibrate') {
+      startNativeAlarmAlert(mode, soundId);
+      return;
+    }
     if (!startNativeAlarmAlert(mode, soundId)) {
       playWebAudioTone(soundId, mode === 'alarm');
     }

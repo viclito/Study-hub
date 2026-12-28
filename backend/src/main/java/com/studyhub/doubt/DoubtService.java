@@ -58,6 +58,12 @@ public class DoubtService {
     }
 
     @Transactional(readOnly = true)
+    public DoubtTicketEntity getTicket(UUID ticketId) {
+        return ticketRepo.findById(ticketId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Ticket not found"));
+    }
+
+    @Transactional(readOnly = true)
     public List<DoubtTicketEntity> listOpenTickets() {
         return ticketRepo.findByStatusInOrderByCreatedAtAsc(
                 List.of(DoubtStatus.WAITING, DoubtStatus.CLAIMED));
@@ -106,8 +112,10 @@ public class DoubtService {
 
     @Transactional
     public DoubtMessageEntity postMessage(UUID ticketId, UUID senderId, String body) {
-        if (!ticketRepo.existsById(ticketId)) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Ticket not found");
+        DoubtTicketEntity ticket = ticketRepo.findById(ticketId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Ticket not found"));
+        if (ticket.getStatus() == DoubtStatus.RESOLVED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cannot post messages to a resolved doubt");
         }
         return messageRepo.save(new DoubtMessageEntity(
                 UUID.randomUUID(), ticketId, senderId, body, Instant.now()));
@@ -138,8 +146,15 @@ public class DoubtService {
     @Transactional(readOnly = true)
     public List<DoubtTicketView> listOpenTicketViews() {
         List<DoubtTicketEntity> tickets = listOpenTickets();
+        java.util.Set<UUID> userIds = new java.util.HashSet<>();
+        for (DoubtTicketEntity t : tickets) {
+            userIds.add(t.getAuthorId());
+            if (t.getHelperId() != null) userIds.add(t.getHelperId());
+        }
         Map<UUID, String> names = new java.util.HashMap<>();
-        userRepo.findAll().forEach(u -> names.put(u.getId(), u.getDisplayName()));
+        if (!userIds.isEmpty()) {
+            userRepo.findAllById(userIds).forEach(u -> names.put(u.getId(), u.getDisplayName()));
+        }
         return tickets.stream().map(t -> toTicketView(t, names)).toList();
     }
 

@@ -358,6 +358,7 @@ public class StudyTimerNotificationPlugin extends Plugin {
                         "Incoming Study Calls",
                         NotificationManager.IMPORTANCE_HIGH);
                 call.setDescription("High-priority alerts for incoming friend calls and lecturer callouts");
+                call.setSound(null, null); // Sound is looped cleanly by MediaPlayer without double-ringing
                 call.enableVibration(true);
                 call.setVibrationPattern(new long[] { 0, 500, 300, 500, 300, 500 });
                 call.setShowBadge(true);

@@ -8,6 +8,7 @@ public enum ZoneType {
     DOUBT_CENTER(true, false, true),
     MEETING_ROOM(true, false, true),
     LOUNGE(false, true, true),
+    REST_ROOM(false, false, false),
     LECTURER_ROOM(false, false, true);
 
     private final boolean focusZone;

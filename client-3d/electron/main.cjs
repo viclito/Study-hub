@@ -1,9 +1,11 @@
 const {
   app,
   BrowserWindow,
+  desktopCapturer,
   ipcMain,
   Menu,
   Notification,
+  session,
   shell,
   Tray,
   nativeImage,
@@ -53,6 +55,7 @@ let morningTimer = null;
 let morningConfig = null;
 let morningRepeats = 0;
 let morningNagging = false;
+let morningSnoozedUntilMs = 0;
 
 let eveningTimer = null;
 let eveningConfig = null;
@@ -167,6 +170,7 @@ function computeNextMorningDelayMs(hour, minute, forceTomorrow) {
 
 function triggerMorningAlarm() {
   if (!morningConfig || !morningConfig.enabled) return;
+  morningSnoozedUntilMs = 0;
   const isAlarm = morningConfig.mode === 'alarm';
   const goalText =
     morningConfig.goalHours % 1 === 0
@@ -176,7 +180,7 @@ function triggerMorningAlarm() {
   const title = morningRepeats === 0 ? 'Time to start studying!' : 'Come in — study time!';
   const body =
     morningRepeats === 0
-      ? `Today's target: ${goalText}. Click to open ${APP_NAME}.`
+      ? `Today's target: ${goalText}. Start now or skip 1 hr to ring again.`
       : `Reminder #${morningRepeats + 1} · ${goalText}. Repeats every 5 min.`;
 
   showDesktopNotification({
@@ -186,15 +190,18 @@ function triggerMorningAlarm() {
     urgency: 'critical',
   });
 
-  if (mainWindow && !mainWindow.isDestroyed() && isAlarm) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('desktop:alarm-trigger', {
-      mode: 'alarm',
+      kind: 'morning',
+      title,
+      body,
+      mode: morningConfig.mode || 'alarm',
       soundId: morningConfig.soundId || 'focus_pulse',
       durationMs: 60000,
     });
   }
 
-  // Repeat every 5 minutes until user opens/focuses the app (capped at 12 repeats ~1 hr)
+  // Repeat every 5 minutes until user chooses Start now, Skip 1 hr, or Skip today (capped at 12 repeats ~1 hr)
   if (morningRepeats + 1 < 12) {
     morningNagging = true;
     morningRepeats += 1;
@@ -212,18 +219,10 @@ function triggerMorningAlarm() {
 }
 
 function onAppOpenedForMorning() {
-  if (!morningNagging) return;
-  morningNagging = false;
-  morningRepeats = 0;
-  clearMorningTimer();
+  // Silence the looping WAV on window focus, keeping the in-app card visible so the user
+  // can choose Start now, Skip 1 hr, or Skip today explicitly.
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('desktop:stop-alarm');
-  }
-  if (morningConfig && morningConfig.enabled) {
-    morningTimer = setTimeout(
-      triggerMorningAlarm,
-      computeNextMorningDelayMs(morningConfig.hour, morningConfig.minute, true),
-    );
   }
 }
 
@@ -244,8 +243,12 @@ function computeLatestStartTodayMs(remSec, busyBlocksJson) {
     const arr = JSON.parse(busyBlocksJson || '[]');
     if (Array.isArray(arr)) {
       for (const b of arr) {
-        const s = Math.max(0, Math.min(DEADLINE_MIN, parseMinutes(b.start)));
-        const e = Math.max(0, Math.min(DEADLINE_MIN, parseMinutes(b.end)));
+        if (!b || typeof b.start !== 'string' || typeof b.end !== 'string') continue;
+        const rs = parseMinutes(b.start);
+        const re = parseMinutes(b.end);
+        if (rs < 0 || re < 0) continue;
+        const s = Math.max(0, Math.min(DEADLINE_MIN, rs));
+        const e = Math.max(0, Math.min(DEADLINE_MIN, re));
         if (e > s) raw.push([s, e]);
       }
     }
@@ -296,7 +299,7 @@ function formatHm(sec) {
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
   if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
-  return `${Math.max(1, m)}m`;
+  return `${m}m`;
 }
 
 function setupTray() {
@@ -409,23 +412,86 @@ if (!gotLock) {
     sessionRunning = Boolean(running);
   });
   ipcMain.on('desktop:schedule-morning', (_event, opts) => {
-    clearMorningTimer();
-    morningConfig = opts || null;
+    const next = opts || null;
+    if (!next || !next.enabled) {
+      clearMorningTimer();
+      morningConfig = null;
+      morningRepeats = 0;
+      morningNagging = false;
+      morningSnoozedUntilMs = 0;
+      return;
+    }
+    const sameSchedule =
+      morningConfig &&
+      morningConfig.enabled &&
+      Number(morningConfig.hour) === Number(next.hour) &&
+      Number(morningConfig.minute) === Number(next.minute) &&
+      String(morningConfig.mode || 'alarm') === String(next.mode || 'alarm');
+    const keepSnooze = sameSchedule && morningSnoozedUntilMs > Date.now() + 5000;
+    morningConfig = next;
     morningRepeats = 0;
     morningNagging = false;
-    if (!morningConfig || !morningConfig.enabled) return;
-    const delayMs = computeNextMorningDelayMs(
-      Number(morningConfig.hour) || 6,
-      Number(morningConfig.minute) || 0,
-      false,
-    );
+    clearMorningTimer();
+    if (keepSnooze) {
+      morningTimer = setTimeout(triggerMorningAlarm, morningSnoozedUntilMs - Date.now());
+      return;
+    }
+    morningSnoozedUntilMs = 0;
+    const parsedH = Number(morningConfig.hour);
+    const safeH = Number.isInteger(parsedH) ? Math.max(0, Math.min(23, parsedH)) : 6;
+    const parsedM = Number(morningConfig.minute);
+    const safeM = Number.isInteger(parsedM) ? Math.max(0, Math.min(59, parsedM)) : 0;
+    const delayMs = computeNextMorningDelayMs(safeH, safeM, false);
     morningTimer = setTimeout(triggerMorningAlarm, delayMs);
+  });
+  ipcMain.on('desktop:morning-snooze-1h', () => {
+    clearMorningTimer();
+    morningNagging = false;
+    morningRepeats = 0;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('desktop:stop-alarm');
+    }
+    if (morningConfig && morningConfig.enabled) {
+      morningSnoozedUntilMs = Date.now() + 60 * 60 * 1000;
+      morningTimer = setTimeout(triggerMorningAlarm, 60 * 60 * 1000);
+    }
+  });
+  ipcMain.on('desktop:morning-skip-today', () => {
+    clearMorningTimer();
+    morningNagging = false;
+    morningRepeats = 0;
+    morningSnoozedUntilMs = 0;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('desktop:stop-alarm');
+    }
+    if (morningConfig && morningConfig.enabled) {
+      morningTimer = setTimeout(
+        triggerMorningAlarm,
+        computeNextMorningDelayMs(morningConfig.hour, morningConfig.minute, true),
+      );
+    }
+  });
+  ipcMain.on('desktop:morning-start-now', () => {
+    clearMorningTimer();
+    morningNagging = false;
+    morningRepeats = 0;
+    morningSnoozedUntilMs = 0;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('desktop:stop-alarm');
+    }
+    if (morningConfig && morningConfig.enabled) {
+      morningTimer = setTimeout(
+        triggerMorningAlarm,
+        computeNextMorningDelayMs(morningConfig.hour, morningConfig.minute, true),
+      );
+    }
   });
   ipcMain.on('desktop:cancel-morning', () => {
     clearMorningTimer();
     morningConfig = null;
     morningNagging = false;
     morningRepeats = 0;
+    morningSnoozedUntilMs = 0;
   });
   ipcMain.on('desktop:sync-evening', (_event, opts) => {
     clearEveningTimer();
@@ -454,6 +520,24 @@ if (!gotLock) {
   });
 
   app.whenReady().then(() => {
+    // Allow getDisplayMedia() screen sharing inside the Electron desktop app
+    if (session.defaultSession && typeof session.defaultSession.setDisplayMediaRequestHandler === 'function') {
+      session.defaultSession.setDisplayMediaRequestHandler(
+        async (_request, callback) => {
+          try {
+            const sources = await desktopCapturer.getSources({ types: ['screen', 'window'] });
+            if (sources.length > 0) {
+              callback({ video: sources[0] });
+            } else {
+              callback({});
+            }
+          } catch {
+            callback({});
+          }
+        },
+        { useSystemPicker: true },
+      );
+    }
     setupTray();
     createWindow();
   });

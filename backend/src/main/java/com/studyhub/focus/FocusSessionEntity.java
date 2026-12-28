@@ -56,7 +56,7 @@ public class FocusSessionEntity {
         this.goalTitle = goalTitle;
         this.currentZone = zone;
         this.currentSeatId = seatId;
-        this.status = zone.isBreakZone() ? SessionStatus.PAUSED : SessionStatus.ACTIVE;
+        this.status = zone.isFocusZone() ? SessionStatus.ACTIVE : SessionStatus.PAUSED;
         this.startedAt = now;
         this.lastTransitionAt = now;
     }

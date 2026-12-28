@@ -29,17 +29,23 @@ public class RedisPresenceStore implements PresenceStore {
 
     @Override
     public boolean tryClaimSeat(String seatId, UUID userId) {
-        String existing = (String) redis.opsForHash().get(SEAT_HASH_KEY, seatId);
-        if (existing != null && !existing.equals(userId.toString())) {
-            return false;
+        String me = userId.toString();
+        Boolean inserted = redis.opsForHash().putIfAbsent(SEAT_HASH_KEY, seatId, me);
+        boolean acquired = Boolean.TRUE.equals(inserted);
+        if (!acquired) {
+            Object occupant = redis.opsForHash().get(SEAT_HASH_KEY, seatId);
+            if (!me.equals(occupant)) {
+                return false;
+            }
         }
-        releaseAllSeatsForUser(userId);
-        Boolean inserted = redis.opsForHash().putIfAbsent(SEAT_HASH_KEY, seatId, userId.toString());
-        if (Boolean.TRUE.equals(inserted)) {
-            return true;
+        // Only release OTHER seats after securing the target seat so a failed claim never drops the user's previous seat
+        Map<Object, Object> all = redis.opsForHash().entries(SEAT_HASH_KEY);
+        for (Map.Entry<Object, Object> entry : all.entrySet()) {
+            if (me.equals(entry.getValue()) && !seatId.equals(entry.getKey().toString())) {
+                redis.opsForHash().delete(SEAT_HASH_KEY, entry.getKey());
+            }
         }
-        Object occupant = redis.opsForHash().get(SEAT_HASH_KEY, seatId);
-        return userId.toString().equals(occupant);
+        return true;
     }
 
     @Override

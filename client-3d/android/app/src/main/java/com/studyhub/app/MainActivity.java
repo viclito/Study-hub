@@ -23,6 +23,7 @@ import java.util.List;
 public class MainActivity extends BridgeActivity implements ModifiedMainActivityForSocialLoginPlugin {
 
     private static final int REQ_MEDIA_PERMISSIONS = 1001;
+    public static volatile boolean isForeground = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -35,8 +36,15 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     @Override
     public void onResume() {
         super.onResume();
+        isForeground = true;
         applyLightSystemBars();
         MorningAlarmReceiver.onAppOpened(this);
+    }
+
+    @Override
+    public void onPause() {
+        isForeground = false;
+        super.onPause();
     }
 
     @Override

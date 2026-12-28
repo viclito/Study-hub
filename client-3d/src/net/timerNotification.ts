@@ -36,13 +36,25 @@ interface DesktopBridge {
     enabled: boolean;
   }) => void;
   cancelMorningAlarm: () => void;
+  snoozeMorning1h?: () => void;
+  skipMorningToday?: () => void;
+  startMorningNow?: () => void;
   syncEveningGoal: (opts: {
     goalHours: number;
     focusSeconds: number;
     busyBlocksJson?: string;
     enabled: boolean;
   }) => void;
-  onAlarmTrigger?: (cb: (payload: { mode: string; soundId: CheckInSoundId; durationMs?: number }) => void) => () => void;
+  onAlarmTrigger?: (
+    cb: (payload: {
+      kind?: string;
+      title?: string;
+      body?: string;
+      mode: string;
+      soundId: CheckInSoundId;
+      durationMs?: number;
+    }) => void,
+  ) => () => void;
   onStopAlarm?: (cb: () => void) => () => void;
 }
 
@@ -178,11 +190,21 @@ export function updateDesktopTrayTimer(tooltip: string, running: boolean): void 
   desktop.setTrayTooltip(tooltip);
 }
 
-export function subscribeDesktopAlarms(): () => void {
+export function subscribeDesktopAlarms(
+  onMorningAlarm?: (payload: { title: string; body: string }) => void,
+): () => void {
   const desktop = getDesktopBridge();
   if (!desktop) return () => {};
   const off1 = desktop.onAlarmTrigger?.((payload) => {
-    playWavAlert(payload.soundId || 'focus_pulse', payload.mode === 'alarm', payload.durationMs ?? 60000);
+    if (payload.mode === 'alarm') {
+      playWavAlert(payload.soundId || 'focus_pulse', true, payload.durationMs ?? 60000);
+    }
+    if (payload.kind === 'morning' && onMorningAlarm) {
+      onMorningAlarm({
+        title: payload.title || 'Time to start studying!',
+        body: payload.body || 'Start now or skip 1 hour to ring again.',
+      });
+    }
   });
   const off2 = desktop.onStopAlarm?.(() => {
     stopWavAlert();
@@ -191,6 +213,21 @@ export function subscribeDesktopAlarms(): () => void {
     off1?.();
     off2?.();
   };
+}
+
+export function snoozeMorningStudyAlarm1h(): void {
+  stopWavAlert();
+  getDesktopBridge()?.snoozeMorning1h?.();
+}
+
+export function skipMorningStudyAlarmToday(): void {
+  stopWavAlert();
+  getDesktopBridge()?.skipMorningToday?.();
+}
+
+export function startMorningStudyAlarmNow(): void {
+  stopWavAlert();
+  getDesktopBridge()?.startMorningNow?.();
 }
 
 export function scheduleCheckInAlarm(
@@ -270,6 +307,12 @@ export function previewNativeSound(alertMode: CheckInAlertMode, soundId: CheckIn
 export function startNativeAlarmAlert(alertMode: CheckInAlertMode, soundId: CheckInSoundId): boolean {
   if (Capacitor.isNativePlatform()) {
     nativeTimer.playAlarmAlert({ alertMode, soundId }).catch(() => {});
+    return true;
+  }
+  if (alertMode === 'silent' || alertMode === 'vibrate') {
+    if (alertMode === 'vibrate' && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([260, 120, 260]);
+    }
     return true;
   }
   const isAlarm = alertMode === 'alarm';

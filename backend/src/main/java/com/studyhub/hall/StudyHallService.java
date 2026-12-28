@@ -333,7 +333,7 @@ public class StudyHallService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Hall not found"));
         requireOwner(actorId, hall);
         hall.setStatus("ARCHIVED");
-        HallDto dto = HallDto.from(hallRepository.save(hall));
+        HallDto dto = HallDto.from(hallRepository.save(hall), false);
         messagingTemplate.convertAndSend("/topic/halls", dto);
         return dto;
     }
@@ -485,13 +485,13 @@ public class StudyHallService {
                             "timestamp", Instant.now().toEpochMilli()
                     )
             );
-            // Wake up closed Android app with FCM push notification
+            // Wake up closed Android app with a standard high-priority invite notification (never hijack active call channel!)
             firebasePushService.sendToUser(
                     m.getUserId(),
                     "LOBBY_INVITE",
                     lecturer.getDisplayName() + " invited you to " + hall.getName(),
                     cleanMsg,
-                    true,
+                    false,
                     Map.of("hallId", hall.getId().toString(), "invitationId", inv.getId().toString())
             );
             sentCount++;

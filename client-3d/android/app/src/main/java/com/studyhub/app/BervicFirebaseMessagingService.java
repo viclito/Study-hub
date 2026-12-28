@@ -39,6 +39,20 @@ public class BervicFirebaseMessagingService extends FirebaseMessagingService {
         Map<String, String> data = remoteMessage.getData();
 
         String type = data.getOrDefault("type", "MESSAGE");
+        if ("CALL_CANCELLED".equalsIgnoreCase(type)) {
+            CheckInAlarmReceiver.stopAlarmSound();
+            NotificationManager mgr = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (mgr != null) {
+                mgr.cancel(CALL_NOTIFICATION_ID);
+            }
+            return;
+        }
+        boolean isCall = "CALL_RING".equalsIgnoreCase(type);
+        // If the app is currently in the foreground, STOMP delivers the live call & UI — skip double FCM alarm!
+        if (isCall && MainActivity.isForeground) {
+            return;
+        }
+
         String title = data.get("title");
         String body = data.get("body");
         if (title == null && remoteMessage.getNotification() != null) {
@@ -50,14 +64,17 @@ public class BervicFirebaseMessagingService extends FirebaseMessagingService {
         if (title == null || title.isEmpty()) title = "bervic Study Center";
         if (body == null) body = "";
 
-        boolean isCall = "true".equalsIgnoreCase(data.get("isCall"))
-                || "CALL_RING".equalsIgnoreCase(type)
-                || "CALL_STUDENT".equalsIgnoreCase(type);
-
         ensureChannels(this);
 
         Intent openIntent = new Intent(this, MainActivity.class);
         openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if (isCall) {
+            openIntent.putExtra("callId", data.getOrDefault("callId", ""));
+            openIntent.putExtra("callerId", data.getOrDefault("callerId", ""));
+            openIntent.putExtra("callerName", data.getOrDefault("callerName", ""));
+            openIntent.putExtra("lobbyId", data.getOrDefault("lobbyId", ""));
+            openIntent.putExtra("lobbyName", data.getOrDefault("lobbyName", ""));
+        }
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             flags |= PendingIntent.FLAG_IMMUTABLE;
@@ -112,6 +129,7 @@ public class BervicFirebaseMessagingService extends FirebaseMessagingService {
                         "Incoming Study Calls",
                         NotificationManager.IMPORTANCE_HIGH);
                 call.setDescription("High-priority alerts for incoming friend calls and lecturer callouts");
+                call.setSound(null, null); // Sound is looped cleanly by MediaPlayer without double-ringing
                 call.enableVibration(true);
                 call.setVibrationPattern(new long[] { 0, 500, 300, 500, 300, 500 });
                 call.setShowBadge(true);

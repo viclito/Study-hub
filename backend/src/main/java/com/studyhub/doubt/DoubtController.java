@@ -86,13 +86,8 @@ public class DoubtController {
             @Valid @RequestBody PostMessageRequest request
     ) {
         doubtService.postMessage(ticketId, principal.userId(), request.body());
-        DoubtTicketView view = doubtService.listOpenTicketViews().stream()
-                .filter(t -> t.id().equals(ticketId))
-                .findFirst()
-                .orElse(null);
-        if (view != null) {
-            messaging.convertAndSend("/topic/doubts", view);
-        }
+        DoubtTicketView view = doubtService.getTicketView(doubtService.getTicket(ticketId));
+        messaging.convertAndSend("/topic/doubts", view);
         return view;
     }
 

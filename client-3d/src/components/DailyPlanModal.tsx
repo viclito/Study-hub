@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { BellOff, BellRing, CalendarClock, Clock, MessageSquare, Plus, Target, Trash2, X } from 'lucide-react';
+import { getLocalDateIso } from '../world/dateUtils';
 import { formatHms } from '../world/types';
 
 export type MorningWakeMode = 'alarm' | 'notification' | 'off';
@@ -23,7 +24,7 @@ export interface DailyStudyPlan {
 const DAILY_PLAN_KEY = 'studyhub_daily_plan_v1';
 
 export function getTodayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return getLocalDateIso();
 }
 
 export function loadDailyPlan(): DailyStudyPlan | null {
@@ -89,8 +90,11 @@ function minutesToHhmm(totalMin: number): string {
 function mergeBusyIntervals(blocks: BusyBlock[], maxMin: number): [number, number][] {
   const raw: [number, number][] = [];
   for (const b of blocks) {
-    const s = Math.max(0, Math.min(maxMin, toMinutes(b.start)));
-    const e = Math.max(0, Math.min(maxMin, toMinutes(b.end)));
+    const rs = toMinutes(b.start);
+    const re = toMinutes(b.end);
+    if (rs < 0 || re < 0) continue;
+    const s = Math.max(0, Math.min(maxMin, rs));
+    const e = Math.max(0, Math.min(maxMin, re));
     if (e > s) raw.push([s, e]);
   }
   raw.sort((a, b) => a[0] - b[0]);
@@ -521,9 +525,11 @@ export function DailyPlanModal({
               <span style={{ fontSize: 12, fontWeight: 700, color: '#4E7C57' }}>
                 {pacing.completed
                   ? 'Goal completed!'
-                  : pacing.behindPace
-                    ? `Behind 10 PM pace`
-                    : `Resume by ${formatTime12h(pacing.latestStartHhmm)}`}
+                  : pacing.pastDeadline
+                    ? 'Past 10 PM target'
+                    : pacing.behindPace
+                      ? `Behind 10 PM pace`
+                      : `Resume by ${formatTime12h(pacing.latestStartHhmm)}`}
               </span>
               <span className="mono-timer" style={{ fontSize: 11.5, color: '#1E211F' }}>
                 {formatHms(focusSeconds)} / {parsedHours}h ({pct}%)

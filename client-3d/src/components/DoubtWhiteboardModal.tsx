@@ -31,6 +31,7 @@ interface DoubtWhiteboardModalProps {
   myUserId?: string;
   accessToken?: string;
   stompClient?: Client | null;
+  stompStatus?: 'offline' | 'connecting' | 'live';
   isLobbyLecturer?: boolean;
   tickets: DoubtTicket[];
   onCreateTicket: (
@@ -88,10 +89,12 @@ function WhiteboardPad({
   roomKey,
   accessToken,
   stompClient,
+  stompStatus,
 }: {
   roomKey: string | null;
   accessToken?: string;
   stompClient?: Client | null;
+  stompStatus?: 'offline' | 'connecting' | 'live';
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
@@ -152,7 +155,7 @@ function WhiteboardPad({
       cancelled = true;
       unsub();
     };
-  }, [roomKey, accessToken, stompClient]);
+  }, [roomKey, accessToken, stompClient, stompStatus]);
 
   const clearPad = () => {
     const canvas = canvasRef.current;
@@ -271,6 +274,14 @@ function WhiteboardPad({
           drawing.current = false;
           lastPos.current = null;
         }}
+        onPointerCancel={() => {
+          drawing.current = false;
+          lastPos.current = null;
+        }}
+        onPointerLeave={() => {
+          drawing.current = false;
+          lastPos.current = null;
+        }}
         style={{
           flex: 1,
           minHeight: 260,
@@ -290,6 +301,7 @@ function WhiteboardPad({
 function useRoomMedia(opts: {
   roomKey: string | null;
   stompClient?: Client | null;
+  stompStatus?: 'offline' | 'connecting' | 'live';
   myUserId?: string;
   myDisplayName: string;
 }) {
@@ -303,14 +315,39 @@ function useRoomMedia(opts: {
   const camStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const rtcRef = useRef<StompWebRtcRoom | null>(null);
+  const epochRef = useRef(0);
+  const mountedRef = useRef(true);
 
   const stopStream = (ref: React.MutableRefObject<MediaStream | null>) => {
     ref.current?.getTracks().forEach((t) => t.stop());
     ref.current = null;
   };
 
+  const syncRtcFromRefs = () => {
+    rtcRef.current?.setLocalTracks({
+      micTrack: micStreamRef.current?.getAudioTracks()[0] ?? null,
+      camTrack: camStreamRef.current?.getVideoTracks()[0] ?? null,
+      screenTrack: screenStreamRef.current?.getVideoTracks()[0] ?? null,
+      micOn: Boolean(micStreamRef.current),
+      camOn: Boolean(camStreamRef.current),
+      screenOn: Boolean(screenStreamRef.current),
+    });
+  };
+
+  // Stop local tracks whenever switching rooms so camera/mic never leak silently into a new room
   useEffect(() => {
-    if (!opts.roomKey || !opts.stompClient || !opts.stompClient.connected || !opts.myUserId) {
+    epochRef.current += 1;
+    stopStream(micStreamRef);
+    stopStream(camStreamRef);
+    stopStream(screenStreamRef);
+    setMicOn(false);
+    setCamOn(false);
+    setScreenOn(false);
+    setMediaError(null);
+  }, [opts.roomKey]);
+
+  useEffect(() => {
+    if (!opts.roomKey || !opts.stompClient || !opts.stompClient.connected || opts.stompStatus === 'offline' || !opts.myUserId) {
       setRemotePeers([]);
       return;
     }
@@ -323,81 +360,80 @@ function useRoomMedia(opts: {
     });
     rtcRef.current = room;
     room.start();
-    room.setLocalTracks({
-      micTrack: micStreamRef.current?.getAudioTracks()[0] ?? null,
-      camTrack: camStreamRef.current?.getVideoTracks()[0] ?? null,
-      screenTrack: screenStreamRef.current?.getVideoTracks()[0] ?? null,
-      micOn: Boolean(micStreamRef.current),
-      camOn: Boolean(camStreamRef.current),
-      screenOn: Boolean(screenStreamRef.current),
-    });
+    syncRtcFromRefs();
     return () => {
       rtcRef.current = null;
       room.dispose();
     };
-  }, [opts.roomKey, opts.stompClient, opts.myUserId, opts.myDisplayName]);
+  }, [opts.roomKey, opts.stompClient, opts.stompStatus, opts.myUserId]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      epochRef.current += 1;
       stopStream(micStreamRef);
       stopStream(camStreamRef);
       stopStream(screenStreamRef);
     };
   }, []);
 
-  const syncRtc = (nextMicOn: boolean, nextCamOn: boolean, nextScreenOn: boolean) => {
-    rtcRef.current?.setLocalTracks({
-      micTrack: micStreamRef.current?.getAudioTracks()[0] ?? null,
-      camTrack: camStreamRef.current?.getVideoTracks()[0] ?? null,
-      screenTrack: screenStreamRef.current?.getVideoTracks()[0] ?? null,
-      micOn: nextMicOn,
-      camOn: nextCamOn,
-      screenOn: nextScreenOn,
-    });
-  };
-
   const toggleMic = async () => {
     setMediaError(null);
-    if (micOn) {
+    if (micStreamRef.current) {
       stopStream(micStreamRef);
       setMicOn(false);
-      syncRtc(false, camOn, screenOn);
+      syncRtcFromRefs();
       return;
     }
+    const myEpoch = epochRef.current;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current || epochRef.current !== myEpoch) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       micStreamRef.current = stream;
       setMicOn(true);
-      syncRtc(true, camOn, screenOn);
+      syncRtcFromRefs();
     } catch {
-      setMediaError('Microphone access was blocked or no mic was detected.');
+      if (mountedRef.current) {
+        setMediaError('Microphone access was blocked or no mic was detected.');
+      }
     }
   };
 
   const toggleCam = async () => {
     setMediaError(null);
-    if (camOn) {
+    if (camStreamRef.current) {
       stopStream(camStreamRef);
       setCamOn(false);
-      syncRtc(micOn, false, screenOn);
+      syncRtcFromRefs();
       return;
     }
+    const myEpoch = epochRef.current;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      if (!mountedRef.current || epochRef.current !== myEpoch) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       camStreamRef.current = stream;
       setCamOn(true);
-      syncRtc(micOn, true, screenOn);
+      syncRtcFromRefs();
     } catch {
-      setMediaError('Camera access was blocked or no camera was detected.');
+      if (mountedRef.current) {
+        setMediaError('Camera access was blocked or no camera was detected.');
+      }
     }
   };
 
   const toggleScreen = async () => {
     setMediaError(null);
-    if (screenOn) {
+    if (screenStreamRef.current) {
       stopStream(screenStreamRef);
       setScreenOn(false);
-      syncRtc(micOn, camOn, false);
+      syncRtcFromRefs();
       return;
     }
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
@@ -406,28 +442,36 @@ function useRoomMedia(opts: {
       );
       return;
     }
+    const myEpoch = epochRef.current;
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
         video: true,
         audio: false,
       });
+      if (!mountedRef.current || epochRef.current !== myEpoch) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+        if (!mountedRef.current || epochRef.current !== myEpoch) return;
         stopStream(screenStreamRef);
         setScreenOn(false);
-        syncRtc(micOn, camOn, false);
+        syncRtcFromRefs();
       });
       screenStreamRef.current = stream;
       setScreenOn(true);
-      syncRtc(micOn, camOn, true);
+      syncRtcFromRefs();
     } catch {
-      setMediaError('Screen share was cancelled or blocked by the browser.');
+      if (mountedRef.current) {
+        setMediaError('Screen share was cancelled or blocked by the browser.');
+      }
     }
   };
 
   const forceMuteMic = () => {
     stopStream(micStreamRef);
     setMicOn(false);
-    syncRtc(false, camOn, screenOn);
+    syncRtcFromRefs();
   };
 
   return {
@@ -450,6 +494,9 @@ function RemoteAudioSink({ stream }: { stream: MediaStream | null }) {
   useEffect(() => {
     if (ref.current) {
       ref.current.srcObject = stream;
+      if (stream) {
+        void ref.current.play().catch(() => {});
+      }
     }
   }, [stream]);
   if (!stream) return null;
@@ -471,6 +518,9 @@ function StreamVideo({
   useEffect(() => {
     if (ref.current) {
       ref.current.srcObject = stream;
+      if (stream) {
+        void ref.current.play().catch(() => {});
+      }
     }
   }, [stream]);
   return (
@@ -613,6 +663,7 @@ export function DoubtWhiteboardModal({
   myUserId,
   accessToken,
   stompClient,
+  stompStatus,
   isLobbyLecturer = false,
   tickets,
   onCreateTicket,
@@ -636,7 +687,7 @@ export function DoubtWhiteboardModal({
   const active = tickets.find((t) => t.id === activeId) ?? null;
   const boardRoomKey =
     mode === 'meeting' && activeMeeting
-      ? `meeting-${activeMeeting.id}`
+      ? `${activeMeeting.kind === 'CO_STUDY' ? 'costudy' : 'meeting'}-${activeMeeting.id}`
       : active
         ? `doubt-${active.id}`
         : null;
@@ -644,6 +695,7 @@ export function DoubtWhiteboardModal({
   const media = useRoomMedia({
     roomKey: boardRoomKey,
     stompClient,
+    stompStatus,
     myUserId,
     myDisplayName: currentUserName,
   });
@@ -663,10 +715,12 @@ export function DoubtWhiteboardModal({
     }
   }, [amAllowedToSpeak, media]);
 
+  const remoteScreenPeer = media.remotePeers.find((rp) => rp.screenOn && rp.videoStream) ?? null;
+
   useEffect(() => {
-    if (media.screenOn) setStageTab('screen');
+    if (media.screenOn || remoteScreenPeer) setStageTab('screen');
     else setStageTab('board');
-  }, [media.screenOn]);
+  }, [media.screenOn, remoteScreenPeer?.userId]);
 
   return (
     <div
@@ -859,7 +913,7 @@ export function DoubtWhiteboardModal({
             }}
           >
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minHeight: 260 }}>
-              {media.screenOn && (
+              {(media.screenOn || remoteScreenPeer) && (
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button
                     onClick={() => setStageTab('screen')}
@@ -872,7 +926,7 @@ export function DoubtWhiteboardModal({
                       fontWeight: 700,
                     }}
                   >
-                    Shared Screen
+                    {media.screenOn ? 'Your Screen' : `${remoteScreenPeer?.displayName}'s Screen`}
                   </button>
                   <button
                     onClick={() => setStageTab('board')}
@@ -889,13 +943,16 @@ export function DoubtWhiteboardModal({
                   </button>
                 </div>
               )}
-              {media.screenOn && stageTab === 'screen' ? (
+              {(media.screenOn || remoteScreenPeer) && stageTab === 'screen' ? (
                 <div style={{ flex: 1, minHeight: 240, borderRadius: 16, overflow: 'hidden', border: '1.5px solid var(--terracotta)' }}>
-                  <StreamVideo stream={media.screenStreamRef.current} muted />
+                  <StreamVideo
+                    stream={media.screenOn ? media.screenStreamRef.current : remoteScreenPeer?.videoStream ?? null}
+                    muted={media.screenOn}
+                  />
                 </div>
               ) : (
                 <div style={{ flex: 1, minHeight: 240 }}>
-                  <WhiteboardPad roomKey={boardRoomKey} accessToken={accessToken} stompClient={stompClient} />
+                  <WhiteboardPad roomKey={boardRoomKey} accessToken={accessToken} stompClient={stompClient} stompStatus={stompStatus} />
                 </div>
               )}
             </div>
@@ -1077,7 +1134,7 @@ export function DoubtWhiteboardModal({
             }}
           >
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minHeight: 0 }}>
-              {media.screenOn && (
+              {(media.screenOn || remoteScreenPeer) && (
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button
                     onClick={() => setStageTab('screen')}
@@ -1090,7 +1147,7 @@ export function DoubtWhiteboardModal({
                       fontWeight: 700,
                     }}
                   >
-                    Shared Screen
+                    {media.screenOn ? 'Your Screen' : `${remoteScreenPeer?.displayName}'s Screen`}
                   </button>
                   <button
                     onClick={() => setStageTab('board')}
@@ -1107,12 +1164,15 @@ export function DoubtWhiteboardModal({
                   </button>
                 </div>
               )}
-              {media.screenOn && stageTab === 'screen' ? (
+              {(media.screenOn || remoteScreenPeer) && stageTab === 'screen' ? (
                 <div style={{ flex: 1, minHeight: 260, borderRadius: 12, overflow: 'hidden', border: '1.5px solid var(--terracotta)' }}>
-                  <StreamVideo stream={media.screenStreamRef.current} muted />
+                  <StreamVideo
+                    stream={media.screenOn ? media.screenStreamRef.current : remoteScreenPeer?.videoStream ?? null}
+                    muted={media.screenOn}
+                  />
                 </div>
               ) : (
-                <WhiteboardPad roomKey={boardRoomKey} accessToken={accessToken} stompClient={stompClient} />
+                <WhiteboardPad roomKey={boardRoomKey} accessToken={accessToken} stompClient={stompClient} stompStatus={stompStatus} />
               )}
             </div>
             <div

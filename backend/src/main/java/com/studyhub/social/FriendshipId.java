@@ -11,7 +11,7 @@ public class FriendshipId implements Serializable {
     public FriendshipId() {}
 
     public FriendshipId(UUID a, UUID b) {
-        if (a.compareTo(b) <= 0) {
+        if (FriendshipEntity.compareUnsigned(a, b) <= 0) {
             this.userLowId = a;
             this.userHighId = b;
         } else {

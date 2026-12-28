@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { Avatar3D } from './Avatar3D';
 import { FpsReporter } from './CrowdManager';
 import { GlbModel } from './GlbModel';
-import { CO_STUDY_AREAS, computeCoStudyChairs, FURNITURE, OverflowSeatDef, ROOM_LABELS, SEATS, WALLS } from './layout';
+import { CO_STUDY_AREAS, computeCoStudyChairs, computeRestRoomBeds, FURNITURE, OverflowSeatDef, ROOM_LABELS, SEATS, WALLS } from './layout';
 import { findWalkingPath, resolveWallCollision } from './navigation';
 import { LivePeerState } from '../net/studyHubNet';
 import {
@@ -87,6 +87,7 @@ function FloorPlanes({ onFloorClick }: { onFloorClick: (x: number, z: number) =>
       carpet: createCarpetTexture('#4c6e80', '#415f70', 6, 4),
       stone: createStoneTileTexture('#e8dfd1', '#d6cbb9', 6, 3),
       meeting: createStoneTileTexture('#7894a8', '#688296', 5, 3),
+      restRoom: createCarpetTexture('#7e968b', '#70887d', 4, 4),
       rug: createStripedRugTexture(),
     }),
     [],
@@ -162,6 +163,16 @@ function FloorPlanes({ onFloorClick }: { onFloorClick: (x: number, z: number) =>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[16.0, 0, 11.0]} receiveShadow onClick={handleClick}>
         <planeGeometry args={[24.0, 10.0]} />
         <meshStandardMaterial map={textures.oakLounge} roughness={0.62} />
+      </mesh>
+
+      {/* Dedicated Rest Room Wing Foundation & Calm Sage Floor (X: +28..+38, Z: +6..+16) */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[33.0, -0.015, 11.0]} receiveShadow>
+        <planeGeometry args={[11.4, 11.4]} />
+        <meshStandardMaterial color="#d9cfc0" roughness={0.9} />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[33.0, 0, 11.0]} receiveShadow onClick={handleClick}>
+        <planeGeometry args={[10.0, 10.0]} />
+        <meshStandardMaterial map={textures.restRoom} roughness={0.94} />
       </mesh>
 
       {/* Striped Lounge Rug */}
@@ -257,6 +268,7 @@ function PlayerRig({
   externalWalkGoal,
   seatedSpot,
   dynamicCoStudySeats,
+  dynamicRestRoomSeats,
   overflowSeats,
   occupiedSeatIds,
   hasActiveMeeting,
@@ -278,6 +290,7 @@ function PlayerRig({
   externalWalkGoal: WalkGoalTarget | null;
   seatedSpot: SeatSpot | null;
   dynamicCoStudySeats: SeatSpot[];
+  dynamicRestRoomSeats: SeatSpot[];
   overflowSeats: OverflowSeatDef[];
   occupiedSeatIds: Set<string>;
   hasActiveMeeting: boolean;
@@ -308,9 +321,10 @@ function PlayerRig({
         Number.isFinite(p.x) &&
         Number.isFinite(p.z) &&
         p.x > -26 &&
-        p.x < 27 &&
+        p.x < 37.2 &&
         p.z > -15 &&
-        p.z < 15
+        p.z < 15.2 &&
+        !(p.x > 27.6 && p.z < 6.4)
       ) {
         return { x: p.x, z: p.z, yaw: typeof p.yaw === 'number' && Number.isFinite(p.yaw) ? p.yaw : 0 };
       }
@@ -379,8 +393,12 @@ function PlayerRig({
         ...s,
         occupied: (Boolean(s.occupied) || occupiedSeatIds.has(s.seatId)) && seatedSpot?.seatId !== s.seatId,
       })),
+      ...dynamicRestRoomSeats.map((s) => ({
+        ...s,
+        occupied: occupiedSeatIds.has(s.seatId) && seatedSpot?.seatId !== s.seatId,
+      })),
     ],
-    [hasActiveMeeting, occupiedSeatIds, seatedSpot?.seatId, overflowSeats, dynamicCoStudySeats],
+    [hasActiveMeeting, occupiedSeatIds, seatedSpot?.seatId, overflowSeats, dynamicCoStudySeats, dynamicRestRoomSeats],
   );
 
   useEffect(() => {
@@ -635,7 +653,8 @@ function PlayerRig({
     }
 
     if (groupRef.current) {
-      const seatOffsetY = seatedSpot ? seatedSpot.position[1] : 0;
+      const isLyingLocal = Boolean(seatedSpot?.seatId.startsWith('rest-lounger-'));
+      const seatOffsetY = seatedSpot && !isLyingLocal ? seatedSpot.position[1] : 0;
       groupRef.current.position.set(pos.current.x, seatOffsetY, pos.current.z);
       groupRef.current.rotation.y = yaw.current;
     }
@@ -743,10 +762,11 @@ function PlayerRig({
           <Avatar3D
             config={avatarConfig}
             moving={isMoving}
-            seated={seatedSpot !== null}
+            seated={seatedSpot !== null && !seatedSpot.seatId.startsWith('rest-lounger-')}
+            lying={Boolean(seatedSpot?.seatId.startsWith('rest-lounger-'))}
           />
         </Suspense>
-        <Html position={[0, seatedSpot ? 1.62 : 2.12, 0]} center zIndexRange={[15, 0]}>
+        <Html position={[0, seatedSpot?.seatId.startsWith('rest-lounger-') ? 1.02 : seatedSpot ? 1.62 : 2.12, 0]} center zIndexRange={[15, 0]}>
           <div
             style={{
               background: 'rgba(255, 252, 244, 0.96)',
@@ -1011,6 +1031,37 @@ export function StudyHubScene(props: StudyHubSceneProps) {
     return out;
   }, [props.roomGroups]);
 
+  const restRoomOccupantCount = useMemo(() => {
+    let count = 0;
+    let maxSeatIdx = 0;
+    const trackSeat = (seatId?: string | null) => {
+      if (!seatId || !seatId.startsWith('rest-lounger-')) return;
+      const n = Number(seatId.slice('rest-lounger-'.length));
+      if (Number.isInteger(n) && n > maxSeatIdx) maxSeatIdx = n;
+    };
+    const myInRest = props.seatedSpot?.zone === 'REST_ROOM' || props.seatedSpot?.seatId.startsWith('rest-lounger-');
+    if (myInRest) {
+      count += 1;
+      trackSeat(props.seatedSpot?.seatId);
+    }
+    for (const peer of props.livePeers) {
+      if (peer.zone === 'REST_ROOM' || peer.seatId?.startsWith('rest-lounger-')) {
+        count += 1;
+        trackSeat(peer.seatId);
+      }
+    }
+    return Math.max(count, maxSeatIdx);
+  }, [props.seatedSpot?.zone, props.seatedSpot?.seatId, props.livePeers]);
+
+  const dynamicRestRoomBeds = useMemo(
+    () => computeRestRoomBeds(restRoomOccupantCount),
+    [restRoomOccupantCount],
+  );
+  const dynamicRestRoomSeats = useMemo<SeatSpot[]>(
+    () => dynamicRestRoomBeds.map((b) => b.seat),
+    [dynamicRestRoomBeds],
+  );
+
   return (
     <Canvas
       dpr={[1, 1.5]}
@@ -1035,7 +1086,7 @@ export function StudyHubScene(props: StudyHubSceneProps) {
         castShadow
         shadow-mapSize={[2048, 2048]}
         shadow-camera-left={-34}
-        shadow-camera-right={34}
+        shadow-camera-right={42}
         shadow-camera-top={24}
         shadow-camera-bottom={-24}
         shadow-bias={-0.0004}
@@ -1044,6 +1095,7 @@ export function StudyHubScene(props: StudyHubSceneProps) {
 
       <pointLight position={[12.5, 2.5, -9.8]} intensity={6.0} distance={14} color="#ffdba1" />
       <pointLight position={[22.0, 2.6, 11.2]} intensity={5.0} distance={12} color="#ffe0b2" />
+      <pointLight position={[33.0, 2.5, 11.0]} intensity={4.2} distance={12} color="#e5f2eb" />
       <pointLight position={[-15.0, 2.8, 0.8]} intensity={4.0} distance={12} color="#fff2dc" />
 
       <Environment preset="apartment" environmentIntensity={0.28} />
@@ -1082,7 +1134,7 @@ export function StudyHubScene(props: StudyHubSceneProps) {
   return (
           <group
             key={seat.seatId}
-            position={[seat.position[0], seat.zone === 'LOUNGE' ? 0.52 : 0.50, seat.position[2]]}
+            position={[seat.position[0], seat.zone === 'LOUNGE' || seat.zone === 'REST_ROOM' ? 0.52 : 0.50, seat.position[2]]}
           >
             <mesh rotation={[-Math.PI / 2, 0, 0]}>
               <ringGeometry args={[0.16, 0.22, 24]} />
@@ -1142,6 +1194,34 @@ export function StudyHubScene(props: StudyHubSceneProps) {
         <DynamicCoStudyGroups roomGroups={props.roomGroups} />
       </Suspense>
 
+      {/* Extendable Rest Room Bed Row — grows automatically edge-to-edge as more characters rest */}
+      <Suspense fallback={null}>
+        {dynamicRestRoomBeds.map((bed) => {
+          const isOccupied = props.occupiedSeatIds.has(bed.seat.seatId);
+          const isMine = props.seatedSpot?.seatId === bed.seat.seatId;
+          return (
+            <group key={bed.seat.seatId}>
+              <GlbModel
+                name="rest_lounger"
+                position={bed.modelPos}
+                rotationY={bed.modelRotY}
+              />
+              <mesh
+                position={[bed.seat.position[0], 0.44, bed.seat.position[2]]}
+                rotation={[-Math.PI / 2, 0, 0]}
+              >
+                <ringGeometry args={[0.16, 0.22, 24]} />
+                <meshBasicMaterial
+                  color={isMine ? '#3b6e8c' : isOccupied ? '#c44e48' : '#5d8a66'}
+                  transparent
+                  opacity={0.55}
+                />
+              </mesh>
+            </group>
+          );
+        })}
+      </Suspense>
+
       {/* Dynamically spawned N+1th overflow desks/chairs seamlessly matching existing room furniture */}
       <Suspense fallback={null}>
         {props.overflowSeats.map((ov) => {
@@ -1157,7 +1237,7 @@ export function StudyHubScene(props: StudyHubSceneProps) {
                 />
               )}
               <mesh
-                position={[ov.seat.position[0], ov.seat.zone === 'LOUNGE' ? 0.52 : 0.50, ov.seat.position[2]]}
+                position={[ov.seat.position[0], ov.seat.zone === 'LOUNGE' || ov.seat.zone === 'REST_ROOM' ? 0.52 : 0.50, ov.seat.position[2]]}
                 rotation={[-Math.PI / 2, 0, 0]}
               >
                 <ringGeometry args={[0.16, 0.22, 24]} />
@@ -1195,20 +1275,22 @@ export function StudyHubScene(props: StudyHubSceneProps) {
             ...(peer.avatarConfig ?? {}),
             displayName: peer.displayName,
           };
+          const isPeerLying = peer.state === 'SIT' && Boolean(peer.seatId?.startsWith('rest-lounger-'));
           return (
             <group
               key={peer.userId}
-              position={[peer.x, peer.state === 'SIT' ? 0.04 : 0, peer.z]}
+              position={[peer.x, isPeerLying ? 0 : peer.state === 'SIT' ? 0.04 : 0, peer.z]}
               rotation={[0, peer.yaw, 0]}
             >
               <Avatar3D
                 config={mergedConfig}
                 moving={peer.state === 'WALK'}
-                seated={peer.state === 'SIT'}
+                seated={peer.state === 'SIT' && !isPeerLying}
+                lying={isPeerLying}
                 isRemote
                 castShadow={false}
               />
-              <Html position={[0, peer.state === 'SIT' ? 1.62 : 2.12, 0]} center zIndexRange={[15, 0]}>
+              <Html position={[0, isPeerLying ? 1.02 : peer.state === 'SIT' ? 1.62 : 2.12, 0]} center zIndexRange={[15, 0]}>
                 <div
                   style={{
                     background: 'rgba(59, 110, 140, 0.95)',
@@ -1239,6 +1321,7 @@ export function StudyHubScene(props: StudyHubSceneProps) {
         externalWalkGoal={props.walkGoal}
         seatedSpot={props.seatedSpot}
         dynamicCoStudySeats={dynamicCoStudySeats}
+        dynamicRestRoomSeats={dynamicRestRoomSeats}
         overflowSeats={props.overflowSeats}
         occupiedSeatIds={props.occupiedSeatIds}
         hasActiveMeeting={activeMeeting !== null || Boolean(props.isLobbyLecturer)}

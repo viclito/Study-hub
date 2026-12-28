@@ -2,7 +2,7 @@ import { FURNITURE, WALLS } from './layout';
 
 export const AVATAR_RADIUS = 0.34;
 const MIN_X = -27.0;
-const MAX_X = 28.0;
+const MAX_X = 38.0;
 const MIN_Z = -16.0;
 const MAX_Z = 16.0;
 const CELL = 0.5;
@@ -38,6 +38,7 @@ const LOCAL_COLLIDERS: Record<string, LocalCollider> = {
   coffee_counter: { w: 2.28, d: 0.86 },
   vending_machine: { w: 0.94, d: 0.76 },
   sofa: { w: 2.0, d: 0.36, offsetZ: 0.24 },
+  rest_lounger: { w: 0.94, d: 0.62, offsetZ: 0.68 },
   plant: { w: 0.46, d: 0.46 },
 };
 
@@ -82,7 +83,8 @@ export function resolveWallCollision(
   z: number,
   radius = AVATAR_RADIUS,
 ): { x: number; z: number } {
-  let px = Math.max(MIN_X + radius + 0.16, Math.min(MAX_X - radius - 0.16, x));
+  const maxAllowedX = z < 6.0 ? 28.0 : MAX_X;
+  let px = Math.max(MIN_X + radius + 0.16, Math.min(maxAllowedX - radius - 0.16, x));
   let pz = Math.max(MIN_Z + radius + 0.16, Math.min(MAX_Z - radius - 0.16, z));
 
   for (let pass = 0; pass < 2; pass++) {
@@ -120,6 +122,7 @@ function isBlockedCell(gx: number, gz: number): boolean {
   if (gx < 0 || gz < 0 || gx >= GRID_W || gz >= GRID_H) return true;
   const wx = MIN_X + (gx + 0.5) * CELL;
   const wz = MIN_Z + (gz + 0.5) * CELL;
+  if (wx > 27.9 && wz < 6.1) return true;
   const wallPad = 0.42;
   for (const r of WALL_RECTS) {
     if (

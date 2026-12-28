@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
+  Building2,
   CalendarClock,
-  ChevronDown,
+  ChevronRight,
   ChevronUp,
   Clock,
   Compass,
@@ -10,12 +11,15 @@ import {
   GraduationCap,
   HelpCircle,
   LayoutGrid,
+  LogOut,
   Mic,
   MicOff,
+  MonitorUp,
   PhoneOff,
   Shield,
   Trash2,
   User,
+  UserCog,
   UserPlus,
   Users,
   Volume2,
@@ -154,6 +158,9 @@ import {
   showLobbyAlertNotification,
   showStudyTimerNotification,
   showWebCheckInNotification,
+  skipMorningStudyAlarmToday,
+  snoozeMorningStudyAlarm1h,
+  startMorningStudyAlarmNow,
   startNativeAlarmAlert,
   stopNativeAlarmSound,
   subscribeDesktopAlarms,
@@ -161,7 +168,8 @@ import {
   updateDesktopTrayTimer,
 } from './net/timerNotification';
 import { getCrowdSeatedSeatIds, MAX_LOBBY_CAPACITY } from './world/CrowdManager';
-import { CO_STUDY_AREAS, computeCoStudyChairs, createOverflowSeatForZone, OverflowSeatDef, SEATS } from './world/layout';
+import { getLocalDateIso } from './world/dateUtils';
+import { CO_STUDY_AREAS, computeCoStudyChairs, computeRestRoomBeds, createOverflowSeatForZone, OverflowSeatDef, SEATS } from './world/layout';
 import type { Client } from '@stomp/stompjs';
 import { StudyHubScene, WalkGoalTarget } from './world/StudyHubScene';
 import {
@@ -170,7 +178,6 @@ import {
   DoubtTicket,
   formatHms,
   HallSettings,
-  MAX_ATMOSPHERES_PER_STAFF,
   RoomGroupSession,
   SeatSpot,
   UserRole,
@@ -185,6 +192,7 @@ const ROOM_ORDER: ZoneType[] = [
   'CO_STUDY',
   'MEETING_ROOM',
   'LOUNGE',
+  'REST_ROOM',
   'LECTURER_ROOM',
 ];
 
@@ -262,6 +270,7 @@ const EMPTY_ZONES: Record<ZoneType, number> = {
   CO_STUDY: 0,
   MEETING_ROOM: 0,
   LOUNGE: 0,
+  REST_ROOM: 0,
   LECTURER_ROOM: 0,
 };
 const CHECK_IN_INTERVAL_STORAGE_KEY = 'studyhub_checkin_interval_v1';
@@ -281,6 +290,9 @@ function AmbientAudioSink({ stream }: { stream: MediaStream | null }) {
   useEffect(() => {
     if (ref.current) {
       ref.current.srcObject = stream;
+      if (stream) {
+        void ref.current.play().catch(() => {});
+      }
     }
   }, [stream]);
   if (!stream) return null;
@@ -304,48 +316,35 @@ export default function App() {
   const [walkGoal, setWalkGoal] = useState<WalkGoalTarget | null>(null);
 
   const [isSessionActive, setIsSessionActive] = useState(false);
+  const [isAppVisible, setIsAppVisible] = useState(() =>
+    typeof document === 'undefined' ? true : document.visibilityState !== 'hidden',
+  );
   const [focusSeconds, setFocusSeconds] = useState(() => {
     try {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = getLocalDateIso();
       const raw = window.localStorage.getItem('studyhub_daily_timer_v1');
       if (!raw) return 0;
       const saved = JSON.parse(raw) as {
         date?: string;
         focusSeconds?: number;
-        activeZone?: ZoneType;
-        isSessionActive?: boolean;
-        lastSavedAt?: number;
       };
       if (saved.date !== today) return 0;
-      let total = Number(saved.focusSeconds) || 0;
-      if (saved.isSessionActive && saved.lastSavedAt && saved.activeZone && ZONE_META[saved.activeZone]?.isFocus) {
-        const elapsed = Math.max(0, Math.floor((Date.now() - saved.lastSavedAt) / 1000));
-        total += Math.min(elapsed, 6 * 3600);
-      }
-      return total;
+      return Number(saved.focusSeconds) || 0;
     } catch {
       return 0;
     }
   });
   const [breakSeconds, setBreakSeconds] = useState(() => {
     try {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = getLocalDateIso();
       const raw = window.localStorage.getItem('studyhub_daily_timer_v1');
       if (!raw) return 0;
       const saved = JSON.parse(raw) as {
         date?: string;
         breakSeconds?: number;
-        activeZone?: ZoneType;
-        isSessionActive?: boolean;
-        lastSavedAt?: number;
       };
       if (saved.date !== today) return 0;
-      let total = Number(saved.breakSeconds) || 0;
-      if (saved.isSessionActive && saved.lastSavedAt && saved.activeZone && ZONE_META[saved.activeZone]?.isBreak) {
-        const elapsed = Math.max(0, Math.floor((Date.now() - saved.lastSavedAt) / 1000));
-        total += Math.min(elapsed, 6 * 3600);
-      }
-      return total;
+      return Number(saved.breakSeconds) || 0;
     } catch {
       return 0;
     }
@@ -359,10 +358,11 @@ export default function App() {
       CO_STUDY: 0,
       MEETING_ROOM: 0,
       LOUNGE: 0,
+      REST_ROOM: 0,
       LECTURER_ROOM: 0,
     };
     try {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = getLocalDateIso();
       const raw = window.localStorage.getItem('studyhub_daily_timer_v1');
       if (!raw) return empty;
       const saved = JSON.parse(raw) as { date?: string; zoneSeconds?: Partial<Record<ZoneType, number>> };
@@ -374,7 +374,6 @@ export default function App() {
   });
 
   const [showJoystick, setShowJoystick] = useState(true);
-  const [showHudDetails, setShowHudDetails] = useState(false);
   const [role, setRole] = useState<UserRole>(() => loadSavedAuthSession()?.user.role ?? 'STUDENT');
   const [halls, setHalls] = useState<HallSettings[]>(() => {
     try {
@@ -417,7 +416,7 @@ export default function App() {
     }
     return [];
   });
-  const activeHall = halls.find((h) => h.id === activeHallId) ?? halls[0];
+  const activeHall = halls.find((h) => h.id === activeHallId) ?? halls[0] ?? INITIAL_HALLS[0];
 
   useEffect(() => {
     try {
@@ -457,21 +456,31 @@ export default function App() {
     return DEFAULT_AVATAR;
   });
   const [modal, setModal] = useState<
-    'doubt' | 'meeting-board' | 'meeting-access' | 'costudy-access' | 'stats' | 'avatar' | 'lecturer' | 'lobbies' | 'checkin' | 'plan' | 'friends' | null
+    'doubt' | 'meeting-board' | 'costudy-board' | 'meeting-access' | 'costudy-access' | 'stats' | 'avatar' | 'lecturer' | 'lobbies' | 'checkin' | 'plan' | 'friends' | null
   >(null);
   const [socialUnreadMessages, setSocialUnreadMessages] = useState(0);
   const [socialPendingRequests, setSocialPendingRequests] = useState(0);
   const [socialRefreshTick, setSocialRefreshTick] = useState(0);
   const [latestIncomingMsg, setLatestIncomingMsg] = useState<DirectMessageItem | null>(null);
   const [incomingCall, setIncomingCall] = useState<FriendCallRingEvent | null>(null);
+  const [morningAlarmPrompt, setMorningAlarmPrompt] = useState<{ title: string; body: string } | null>(null);
   const [outgoingCall, setOutgoingCall] = useState<{ callId: string; targetUserId: string; friendName: string } | null>(null);
   const outgoingCallTimeoutRef = useRef<number | null>(null);
   const incomingCallTimeoutRef = useRef<number | null>(null);
+  const incomingCallRef = useRef<FriendCallRingEvent | null>(null);
+  const outgoingCallRef = useRef<{ callId: string; targetUserId: string; friendName: string } | null>(null);
+  const todayDateRef = useRef<string>(getLocalDateIso());
+  useEffect(() => {
+    incomingCallRef.current = incomingCall;
+  }, [incomingCall]);
+  useEffect(() => {
+    outgoingCallRef.current = outgoingCall;
+  }, [outgoingCall]);
   const modalRef = useRef(modal);
   useEffect(() => {
     modalRef.current = modal;
   }, [modal]);
-  const [navMenu, setNavMenu] = useState<'rooms' | 'tools' | 'joystick' | null>(null);
+  const [navMenu, setNavMenu] = useState<'rooms' | 'tools' | 'profile' | null>(null);
   const [checkInMinutes, setCheckInMinutes] = useState<number>(() => {
     try {
       const raw = window.localStorage.getItem(CHECK_IN_INTERVAL_STORAGE_KEY);
@@ -508,6 +517,7 @@ export default function App() {
   const [awayPausedZone, setAwayPausedZone] = useState<ZoneType | null>(null);
   const [examResults, setExamResults] = useState<ExamResultRecord[]>(() => loadExamResults());
   const [examPromptDuration, setExamPromptDuration] = useState<number | null>(null);
+  const [editingExam, setEditingExam] = useState<ExamResultRecord | null>(null);
   const [dailyPlan, setDailyPlan] = useState<DailyStudyPlan | null>(() => loadTodayPlan());
   const [planDoneToday, setPlanDoneToday] = useState<boolean>(() => Boolean(loadTodayPlan()));
   const prevZoneRef = useRef<ZoneType>(zone);
@@ -606,7 +616,16 @@ export default function App() {
   const [tickets, setTickets] = useState<DoubtTicket[]>([]);
   const [roomGroups, setRoomGroups] = useState<RoomGroupSession[]>(INITIAL_ROOM_GROUPS);
   const [activeMeetingId, setActiveMeetingId] = useState<string | null>(null);
-  const [activeFriendCallRoom, setActiveFriendCallRoom] = useState<{ roomKey: string; label: string } | null>(null);
+  const [activeFriendCallRoom, setActiveFriendCallRoom] = useState<{
+    callId?: string;
+    targetUserId?: string;
+    roomKey: string;
+    label: string;
+  } | null>(null);
+  const activeFriendCallRoomRef = useRef(activeFriendCallRoom);
+  useEffect(() => {
+    activeFriendCallRoomRef.current = activeFriendCallRoom;
+  }, [activeFriendCallRoom]);
   const [ambientMicOn, setAmbientMicOn] = useState(false);
   const [ambientVoicePeers, setAmbientVoicePeers] = useState<RtcRemotePeer[]>([]);
   const [ambientVoiceError, setAmbientVoiceError] = useState<string | null>(null);
@@ -663,11 +682,14 @@ export default function App() {
         if (!isCancelled() && remoteHalls.length > 0) {
           const isStaffSession = session.user.role === 'STAFF';
           const sessionName = (session.user.displayName || '').trim().toLowerCase();
-          const ownedRemote = remoteHalls.find(
-            (h) =>
+          const ownedRemote = remoteHalls.find((h) => {
+            const isUuidCreator = /^[0-9a-f-]{36}$/i.test(h.createdBy);
+            if (isUuidCreator) return Boolean(session.user.id && h.createdBy === session.user.id);
+            return Boolean(
               (session.user.id && h.createdBy === session.user.id) ||
-              (sessionName && h.createdBy.trim().toLowerCase() === sessionName),
-          );
+                (sessionName && h.createdBy.trim().toLowerCase() === sessionName),
+            );
+          });
           setHalls((prev) => {
             const remoteIds = new Set(remoteHalls.map((h) => h.id));
             const remoteNames = new Set(remoteHalls.map((h) => h.name.trim().toLowerCase()));
@@ -699,7 +721,7 @@ export default function App() {
         try {
           const cloud = await fetchCloudStats(session.accessToken);
           if (!isCancelled()) {
-            const today = new Date().toISOString().slice(0, 10);
+            const today = getLocalDateIso();
             const prevOwner = window.localStorage.getItem(STATS_OWNER_STORAGE_KEY);
             const sameOwner = prevOwner === session.user.id;
             const cloudToday = cloud.daily.find((d) => d.date === today);
@@ -789,7 +811,7 @@ export default function App() {
               } catch {
                 // Ignore storage errors
               }
-              const today = new Date().toISOString().slice(0, 10);
+              const today = getLocalDateIso();
               if (cloudPlan.date === today) {
                 setDailyPlan(cloudPlan);
                 setPlanDoneToday(true);
@@ -824,10 +846,13 @@ export default function App() {
             const idx = prev.findIndex((h) => h.id === mapped.id);
             if (idx >= 0) {
               const copy = [...prev];
-              copy[idx] = mapped;
+              copy[idx] = {
+                ...mapped,
+                inviteCode: mapped.inviteCode ?? prev[idx].inviteCode,
+              };
               return copy;
             }
-            return [...prev, mapped].slice(-MAX_ATMOSPHERES_PER_STAFF);
+            return [...prev, mapped];
           });
         },
       });
@@ -841,6 +866,9 @@ export default function App() {
     (h: HallSettings | undefined) => {
       if (!h) return false;
       const uid = authSession?.user.id ?? '';
+      if (/^[0-9a-f-]{36}$/i.test(h.id) || /^[0-9a-f-]{36}$/i.test(h.createdBy)) {
+        return Boolean(uid && h.createdBy === uid);
+      }
       const uname = (avatarConfig.displayName || authSession?.user.displayName || '').trim().toLowerCase();
       return Boolean(
         (uid && h.createdBy === uid) ||
@@ -1035,7 +1063,7 @@ export default function App() {
     [roomGroups],
   );
 
-  const modalOwnsRtc = modal === 'meeting-board' || modal === 'doubt';
+  const modalOwnsRtc = modal === 'meeting-board' || modal === 'costudy-board' || modal === 'doubt';
   const ambientVoiceContext = useMemo<{ roomKey: string; label: string } | null>(() => {
     if (!enteredLobby || stompStatus !== 'live' || !authSession?.user.id || modalOwnsRtc) {
       return null;
@@ -1055,7 +1083,6 @@ export default function App() {
     }
     if (
       myCoStudyGroup &&
-      (zone === 'CO_STUDY' || seatedSpot?.zone === 'CO_STUDY') &&
       activeHall.voiceEnabled &&
       !activeHall.examMode
     ) {
@@ -1078,7 +1105,6 @@ export default function App() {
     activeHall.id,
     activeHall.examMode,
     myCoStudyGroup,
-    seatedSpot?.zone,
   ]);
 
   useEffect(() => {
@@ -1087,7 +1113,7 @@ export default function App() {
       ambientRtcRef.current?.dispose();
       ambientRtcRef.current = null;
       setAmbientVoicePeers([]);
-      if (!modalOwnsRtc && ambientMicStreamRef.current) {
+      if (ambientMicStreamRef.current) {
         ambientMicStreamRef.current.getTracks().forEach((t) => t.stop());
         ambientMicStreamRef.current = null;
         setAmbientMicOn(false);
@@ -1157,7 +1183,11 @@ export default function App() {
       if (event.type === 'CALL_STUDENT') {
         const targetIdMatch = Boolean(event.targetUserId && event.targetUserId === myId);
         const targetNameMatch = Boolean(
-          event.targetName && event.targetName.trim().toLowerCase() === myName,
+          !event.targetUserId &&
+            myName &&
+            myName !== 'study learner' &&
+            event.targetName &&
+            event.targetName.trim().toLowerCase() === myName,
         );
         if (targetIdMatch || targetNameMatch) {
           setActiveLobbyAlert(event);
@@ -1289,6 +1319,22 @@ export default function App() {
       if (event.type === 'CALL_RING') {
         const call = event.payload as FriendCallRingEvent;
         if (!call || call.callerId === myId) return;
+        const myName = avatarConfigRef.current.displayName || authSessionRef.current?.user.displayName || 'Friend';
+        // Busy check: don't clobber an active call or another ringing call
+        if (
+          activeFriendCallRoomRef.current ||
+          outgoingCallRef.current ||
+          (incomingCallRef.current && incomingCallRef.current.callId !== call.callId)
+        ) {
+          publishFriendCallRespond(stompClientRef.current, {
+            callId: call.callId,
+            targetUserId: call.callerId,
+            responderName: myName,
+            status: 'DECLINED',
+          });
+          return;
+        }
+        incomingCallRef.current = call;
         setIncomingCall(call);
         startNativeAlarmAlert('alarm', 'classic_bell');
         showLobbyAlertNotification(
@@ -1300,41 +1346,73 @@ export default function App() {
         );
         if (incomingCallTimeoutRef.current) window.clearTimeout(incomingCallTimeoutRef.current);
         incomingCallTimeoutRef.current = window.setTimeout(() => {
-          setIncomingCall((cur) => {
-            if (cur?.callId === call.callId) {
-              stopNativeAlarmSound();
-              cancelIncomingCallNotification();
-              return null;
-            }
-            return cur;
-          });
+          incomingCallTimeoutRef.current = null;
+          if (incomingCallRef.current?.callId === call.callId) {
+            incomingCallRef.current = null;
+            stopNativeAlarmSound();
+            cancelIncomingCallNotification();
+            publishFriendCallRespond(stompClientRef.current, {
+              callId: call.callId,
+              targetUserId: call.callerId,
+              responderName: avatarConfigRef.current.displayName || authSessionRef.current?.user.displayName || 'Friend',
+              status: 'MISSED',
+            });
+            setIncomingCall(null);
+          }
         }, 45000);
         return;
       }
       if (event.type === 'CALL_RESPONSE') {
         const resp = event.payload as FriendCallResponseEvent;
-        if (resp.status === 'CANCELLED') {
-          setIncomingCall((cur) => {
-            if (cur?.callId === resp.callId) {
-              stopNativeAlarmSound();
-              cancelIncomingCallNotification();
-              return null;
+        if (resp.status === 'CANCELLED' || resp.status === 'DECLINED' || resp.status === 'MISSED') {
+          if (incomingCallRef.current?.callId === resp.callId) {
+            incomingCallRef.current = null;
+            if (incomingCallTimeoutRef.current) {
+              window.clearTimeout(incomingCallTimeoutRef.current);
+              incomingCallTimeoutRef.current = null;
             }
-            return cur;
-          });
+            stopNativeAlarmSound();
+            cancelIncomingCallNotification();
+            setIncomingCall(null);
+          }
+        }
+        if (resp.status === 'CANCELLED') {
+          if (activeFriendCallRoomRef.current?.callId === resp.callId) {
+            activeFriendCallRoomRef.current = null;
+            ambientMicStreamRef.current?.getTracks().forEach((t) => t.stop());
+            ambientMicStreamRef.current = null;
+            setAmbientMicOn(false);
+            showToast(`${resp.responderName} ended the call.`);
+            setActiveFriendCallRoom(null);
+          }
           return;
         }
+        if (outgoingCallRef.current?.callId !== resp.callId) {
+          return;
+        }
+        outgoingCallRef.current = null;
         if (outgoingCallTimeoutRef.current) {
           window.clearTimeout(outgoingCallTimeoutRef.current);
           outgoingCallTimeoutRef.current = null;
         }
-        setOutgoingCall((cur) => (cur?.callId === resp.callId ? null : cur));
+        setOutgoingCall(null);
         if (resp.status === 'ACCEPTED') {
-          setActiveFriendCallRoom({
+          if (
+            modalRef.current === 'meeting-board' ||
+            modalRef.current === 'costudy-board' ||
+            modalRef.current === 'doubt'
+          ) {
+            setModal(null);
+          }
+          const nextRoom = {
+            callId: resp.callId,
+            targetUserId: resp.responderId,
             roomKey: `call-${resp.callId}`,
             label: `Voice Call · ${resp.responderName}`,
-          });
-          showToast(`${resp.responderName} answered — voice connected!`);
+          };
+          activeFriendCallRoomRef.current = nextRoom;
+          setActiveFriendCallRoom(nextRoom);
+          showToast(`${resp.responderName} answered — tap Speak to turn on your mic!`);
         } else if (resp.status === 'DECLINED') {
           showToast(`${resp.responderName} declined the call.`);
         } else if (resp.status === 'MISSED') {
@@ -1348,6 +1426,14 @@ export default function App() {
     (friend: FriendItem) => {
       if (!authSession || authSession.user.email.endsWith('@studyhub.local')) {
         showToast('Sign in to call friends.');
+        return;
+      }
+      if (activeFriendCallRoomRef.current) {
+        showToast('End your current call first.');
+        return;
+      }
+      if (outgoingCallRef.current) {
+        showToast('A call is already ringing.');
         return;
       }
       const callId = `call-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -1364,23 +1450,37 @@ export default function App() {
         showToast('Connect online to ring your friend.');
         return;
       }
-      setOutgoingCall({ callId, targetUserId: friend.userId, friendName: friend.displayName });
+      const nextOut = { callId, targetUserId: friend.userId, friendName: friend.displayName };
+      outgoingCallRef.current = nextOut;
+      setOutgoingCall(nextOut);
       setModal(null);
       if (outgoingCallTimeoutRef.current) window.clearTimeout(outgoingCallTimeoutRef.current);
       outgoingCallTimeoutRef.current = window.setTimeout(() => {
-        setOutgoingCall((cur) => (cur?.callId === callId ? null : cur));
-        showToast(`${friend.displayName} didn't answer.`);
+        outgoingCallTimeoutRef.current = null;
+        if (outgoingCallRef.current?.callId === callId) {
+          outgoingCallRef.current = null;
+          publishFriendCallRespond(stompClientRef.current, {
+            callId,
+            targetUserId: friend.userId,
+            responderName: avatarConfigRef.current.displayName || authSession.user.displayName || 'Caller',
+            status: 'CANCELLED',
+          });
+          setOutgoingCall(null);
+          showToast(`${friend.displayName} didn't answer.`);
+        }
       }, 45000);
     },
     [authSession, activeHall.id, activeHall.name, showToast],
   );
 
   const handleCancelOutgoingCall = useCallback(() => {
-    if (!outgoingCall) return;
+    const out = outgoingCallRef.current ?? outgoingCall;
+    if (!out) return;
+    outgoingCallRef.current = null;
     publishFriendCallRespond(stompClientRef.current, {
-      callId: outgoingCall.callId,
-      targetUserId: outgoingCall.targetUserId,
-      responderName: avatarConfigRef.current.displayName || 'Caller',
+      callId: out.callId,
+      targetUserId: out.targetUserId,
+      responderName: avatarConfigRef.current.displayName || authSession?.user.displayName || 'Caller',
       status: 'CANCELLED',
     });
     if (outgoingCallTimeoutRef.current) {
@@ -1388,30 +1488,48 @@ export default function App() {
       outgoingCallTimeoutRef.current = null;
     }
     setOutgoingCall(null);
-  }, [outgoingCall]);
+  }, [outgoingCall, authSession?.user.displayName]);
 
   const handleAnswerIncomingCall = useCallback(() => {
-    if (!incomingCall) return;
+    const inc = incomingCallRef.current ?? incomingCall;
+    if (!inc) return;
     stopNativeAlarmSound();
     cancelIncomingCallNotification();
     if (incomingCallTimeoutRef.current) {
       window.clearTimeout(incomingCallTimeoutRef.current);
       incomingCallTimeoutRef.current = null;
     }
-    publishFriendCallRespond(stompClientRef.current, {
-      callId: incomingCall.callId,
-      targetUserId: incomingCall.callerId,
+    incomingCallRef.current = null;
+    const sent = publishFriendCallRespond(stompClientRef.current, {
+      callId: inc.callId,
+      targetUserId: inc.callerId,
       responderName: avatarConfigRef.current.displayName || authSession?.user.displayName || 'Friend',
       status: 'ACCEPTED',
     });
-    const lobbyId = incomingCall.lobbyId;
-    const callerName = incomingCall.callerName;
-    const callId = incomingCall.callId;
     setIncomingCall(null);
-    setActiveFriendCallRoom({
+    if (!sent) {
+      showToast('Offline — could not answer call. Please reconnect.');
+      return;
+    }
+    if (
+      modalRef.current === 'meeting-board' ||
+      modalRef.current === 'costudy-board' ||
+      modalRef.current === 'doubt'
+    ) {
+      setModal(null);
+    }
+    const lobbyId = inc.lobbyId;
+    const callerId = inc.callerId;
+    const callerName = inc.callerName;
+    const callId = inc.callId;
+    const nextRoom = {
+      callId,
+      targetUserId: callerId,
       roomKey: `call-${callId}`,
       label: `Voice Call · ${callerName}`,
-    });
+    };
+    activeFriendCallRoomRef.current = nextRoom;
+    setActiveFriendCallRoom(nextRoom);
     if (lobbyId && role !== 'STAFF') {
       const targetHall = halls.find((h) => h.id === lobbyId);
       if (targetHall) {
@@ -1426,7 +1544,9 @@ export default function App() {
   }, [incomingCall, authSession?.user.displayName, halls, role, showToast]);
 
   const handleDeclineIncomingCall = useCallback(() => {
-    if (!incomingCall) return;
+    const inc = incomingCallRef.current ?? incomingCall;
+    if (!inc) return;
+    incomingCallRef.current = null;
     stopNativeAlarmSound();
     cancelIncomingCallNotification();
     if (incomingCallTimeoutRef.current) {
@@ -1434,8 +1554,8 @@ export default function App() {
       incomingCallTimeoutRef.current = null;
     }
     publishFriendCallRespond(stompClientRef.current, {
-      callId: incomingCall.callId,
-      targetUserId: incomingCall.callerId,
+      callId: inc.callId,
+      targetUserId: inc.callerId,
       responderName: avatarConfigRef.current.displayName || authSession?.user.displayName || 'Friend',
       status: 'DECLINED',
     });
@@ -1590,13 +1710,42 @@ export default function App() {
     [authSession?.accessToken, authSession?.user.email, halls, role],
   );
 
-  const handleGoogleSignOut = useCallback(async () => {
+  const resetLiveCallState = useCallback(() => {
+    if (incomingCallTimeoutRef.current) {
+      window.clearTimeout(incomingCallTimeoutRef.current);
+      incomingCallTimeoutRef.current = null;
+    }
+    if (outgoingCallTimeoutRef.current) {
+      window.clearTimeout(outgoingCallTimeoutRef.current);
+      outgoingCallTimeoutRef.current = null;
+    }
+    incomingCallRef.current = null;
+    outgoingCallRef.current = null;
+    activeFriendCallRoomRef.current = null;
+    cancelIncomingCallNotification();
+    stopNativeAlarmSound();
+    ambientMicStreamRef.current?.getTracks().forEach((t) => t.stop());
+    ambientMicStreamRef.current = null;
+    ambientRtcRef.current?.dispose();
+    ambientRtcRef.current = null;
+    setAmbientMicOn(false);
+    setAmbientVoicePeers([]);
+    setActiveFriendCallRoom(null);
+    setIncomingCall(null);
+    setOutgoingCall(null);
+  }, []);
+
+  const handleGoogleSignOut = useCallback(async (opts?: { skipRemote?: boolean }) => {
     const snap = timerSnapshotRef.current;
-    if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+    if (
+      !opts?.skipRemote &&
+      authSession?.accessToken &&
+      !authSession.user.email.endsWith('@studyhub.local')
+    ) {
       unregisterDevicePushToken(authSession.accessToken).catch(() => {});
       try {
         await pushDailyStats(authSession.accessToken, {
-          date: new Date().toISOString().slice(0, 10),
+          date: getLocalDateIso(),
           focusSeconds: snap.focusSeconds,
           breakSeconds: snap.breakSeconds,
           zoneSeconds: snap.zoneSeconds,
@@ -1606,8 +1755,9 @@ export default function App() {
       }
     }
     clearStudyTimerNotification();
-    stopNativeAlarmSound();
+    cancelMorningStudyAlarm();
     cancelCheckInAlarm();
+    resetLiveCallState();
     stompClientRef.current?.deactivate();
     stompClientRef.current = null;
     clearAuthSession();
@@ -1615,12 +1765,32 @@ export default function App() {
     setAuthSession(null);
     setRole('STUDENT');
     setEnteredLobby(false);
+    setModal(null);
+    setNavMenu(null);
+    setMorningAlarmPrompt(null);
+    setActiveLobbyAlert(null);
+    setPendingLobbyInvites([]);
+    setInvitedToLecturerRoom(false);
+    setShowLecturerPrompt(false);
+    setSpeakRequestPending(false);
+    setCheckInPromptOpen(false);
+    setAwayPausedZone(null);
+    setEditingExam(null);
+    setExamPromptDuration(null);
+    setOverflowSeats([]);
     setFocusSeconds(0);
     setBreakSeconds(0);
     setZoneSeconds({ ...EMPTY_ZONES });
+    todayDateRef.current = getLocalDateIso();
     setExamResults([]);
     setDailyPlan(null);
     setPlanDoneToday(false);
+    setCheckInMinutes(DEFAULT_CHECK_IN_MINUTES);
+    setCheckInAlertMode(DEFAULT_ALERT_MODE);
+    setCheckInSoundId(DEFAULT_SOUND_ID);
+    setAvatarConfig(DEFAULT_AVATAR);
+    setUnlockedInviteCodes([]);
+    setActiveHallId(INITIAL_HALLS[0].id);
     setIsSessionActive(false);
     setSeatedSpot(null);
     try {
@@ -1630,6 +1800,13 @@ export default function App() {
       window.localStorage.removeItem('studyhub_exam_results_v1');
       window.localStorage.removeItem('studyhub_daily_plan_v1');
       window.localStorage.removeItem(STATS_OWNER_STORAGE_KEY);
+      window.localStorage.removeItem('studyhub_avatar_v3');
+      window.localStorage.removeItem('studyhub_last_pose_v1');
+      window.localStorage.removeItem('studyhub_unlocked_lobbies_v1');
+      window.localStorage.removeItem('studyhub_active_lobby_v1');
+      window.localStorage.removeItem(CHECK_IN_INTERVAL_STORAGE_KEY);
+      window.localStorage.removeItem(CHECK_IN_ALERT_MODE_STORAGE_KEY);
+      window.localStorage.removeItem(CHECK_IN_SOUND_STORAGE_KEY);
     } catch {
       // Ignore
     }
@@ -1638,18 +1815,12 @@ export default function App() {
     setRoomGroups([]);
     setTickets([]);
     setActiveMeetingId(null);
-    setActiveFriendCallRoom(null);
-    ambientMicStreamRef.current?.getTracks().forEach((t) => t.stop());
-    ambientMicStreamRef.current = null;
-    setAmbientMicOn(false);
     setStompStatus('offline');
-    setIncomingCall(null);
-    setOutgoingCall(null);
     setSocialUnreadMessages(0);
     setSocialPendingRequests(0);
     setLatestIncomingMsg(null);
     setAuthError(null);
-  }, [authSession]);
+  }, [authSession, resetLiveCallState]);
 
   const handleGoogleSignIn = useCallback(
     async (rememberMe = true) => {
@@ -1658,6 +1829,7 @@ export default function App() {
       try {
         const idToken = await signInWithGoogleNative();
         const session = await loginWithGoogleIdToken(idToken, rememberMe);
+        resetLiveCallState();
         stompClientRef.current?.deactivate();
         await connectWithSession(session, () => false);
       } catch (err) {
@@ -1667,7 +1839,7 @@ export default function App() {
         setAuthBusy(false);
       }
     },
-    [connectWithSession],
+    [connectWithSession, resetLiveCallState],
   );
 
   const handlePasswordLogin = useCallback(
@@ -1676,6 +1848,7 @@ export default function App() {
       setAuthError(null);
       try {
         const session = await loginWithPassword(identifier, password, rememberMe);
+        resetLiveCallState();
         stompClientRef.current?.deactivate();
         await connectWithSession(session, () => false);
       } catch (err) {
@@ -1684,7 +1857,7 @@ export default function App() {
         setAuthBusy(false);
       }
     },
-    [connectWithSession],
+    [connectWithSession, resetLiveCallState],
   );
 
   const handlePasswordRegister = useCallback(
@@ -1703,6 +1876,7 @@ export default function App() {
           password,
           rememberMe,
         );
+        resetLiveCallState();
         stompClientRef.current?.deactivate();
         await connectWithSession(session, () => false);
       } catch (err) {
@@ -1711,7 +1885,7 @@ export default function App() {
         setAuthBusy(false);
       }
     },
-    [connectWithSession],
+    [connectWithSession, resetLiveCallState],
   );
 
   // Connect saved Google session or local dev guest session + STOMP WebSocket broker
@@ -1755,7 +1929,7 @@ export default function App() {
       stompClientRef.current = null;
       client?.deactivate();
     };
-  }, [role]);
+  }, []);
 
   const handlePlayerMove = useCallback(
     (move: {
@@ -1817,7 +1991,7 @@ export default function App() {
       window.localStorage.setItem(
         'studyhub_daily_timer_v1',
         JSON.stringify({
-          date: new Date().toISOString().slice(0, 10),
+          date: getLocalDateIso(),
           focusSeconds,
           breakSeconds,
           zoneSeconds,
@@ -1839,7 +2013,7 @@ export default function App() {
     const t = window.setTimeout(() => {
       const s = timerSnapshotRef.current;
       pushDailyStats(authSession.accessToken, {
-        date: new Date().toISOString().slice(0, 10),
+        date: getLocalDateIso(),
         focusSeconds: s.focusSeconds,
         breakSeconds: s.breakSeconds,
         zoneSeconds: s.zoneSeconds,
@@ -1853,120 +2027,70 @@ export default function App() {
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
         hiddenAt = Date.now();
+        setIsAppVisible(false);
         const s = timerSnapshotRef.current;
+        const today = getLocalDateIso();
         try {
           window.localStorage.setItem(
             'studyhub_daily_timer_v1',
             JSON.stringify({
-              date: new Date().toISOString().slice(0, 10),
+              date: today,
               focusSeconds: s.focusSeconds,
               breakSeconds: s.breakSeconds,
               zoneSeconds: s.zoneSeconds,
               activeZone: s.zone,
-              isSessionActive: s.isSessionActive,
+              isSessionActive: false,
               lastSavedAt: hiddenAt,
             }),
           );
         } catch {
           // Ignore storage errors
         }
-        const activeMeeting = activeMeetingIdRef.current !== null;
-        if (s.isSessionActive || activeMeeting) {
-          const isBreak = !activeMeeting && s.zone === 'LOUNGE';
-          const title = activeMeeting
-            ? 'bervic Study Center · Meeting'
-            : `bervic Study Center · ${ZONE_META[s.zone].shortLabel}`;
-          const text = activeMeeting
-            ? 'Meeting timer running'
-            : isBreak
-              ? 'Break timer running'
-              : 'Focus timer running';
-          const elapsedSec = activeMeeting
-            ? s.zoneSeconds.MEETING_ROOM || s.focusSeconds
-            : isBreak
-              ? s.breakSeconds
-              : s.focusSeconds;
-          showStudyTimerNotification(title, text, elapsedSec);
+        const curSession = authSessionRef.current;
+        if (
+          curSession?.accessToken &&
+          !curSession.user.email.endsWith('@studyhub.local') &&
+          (s.focusSeconds > 0 || s.breakSeconds > 0)
+        ) {
+          pushDailyStats(curSession.accessToken, {
+            date: today,
+            focusSeconds: s.focusSeconds,
+            breakSeconds: s.breakSeconds,
+            zoneSeconds: s.zoneSeconds,
+          }).catch(() => {});
         }
-        const checkInEligibleHide =
-          s.isSessionActive &&
-          isCheckInEligibleZone(s.zone, activeMeetingIdRef.current) &&
-          checkInMinutesRef.current > 0 &&
-          !awayPausedZoneRef.current;
-        if (checkInEligibleHide) {
-          const delaySec = Math.max(
-            5,
-            Math.ceil((checkInDueAtRef.current - hiddenAt) / 1000),
-          );
-          scheduleCheckInAlarm(
-            delaySec,
-            checkInMinutesRef.current * 60,
-            ZONE_META[s.zone].shortLabel,
-            checkInAlertModeRef.current,
-            checkInSoundIdRef.current,
-          );
-        } else {
-          cancelCheckInAlarm();
-        }
-      } else if (document.visibilityState === 'visible' && hiddenAt) {
-        const elapsed = Math.max(0, Math.floor((Date.now() - hiddenAt) / 1000));
+        // App minimized / hidden: completely pause timer & alerts (never track background idle time)
+        clearStudyTimerNotification();
+        cancelCheckInAlarm();
+        stopNativeAlarmSound();
+      } else if (document.visibilityState === 'visible') {
         const wasHiddenAt = hiddenAt;
         hiddenAt = null;
+        setIsAppVisible(true);
+        const nowDate = getLocalDateIso();
+        if (nowDate !== todayDateRef.current) {
+          todayDateRef.current = nowDate;
+          setFocusSeconds(0);
+          setBreakSeconds(0);
+          setZoneSeconds({ ...EMPTY_ZONES });
+          const nextPlan = loadTodayPlan();
+          setDailyPlan(nextPlan);
+          setPlanDoneToday(Boolean(nextPlan));
+        }
         const s = timerSnapshotRef.current;
         cancelCheckInAlarm();
+        if (wasHiddenAt && checkInMinutesRef.current > 0) {
+          checkInDueAtRef.current = Date.now() + checkInMinutesRef.current * 60 * 1000;
+          setCheckInSecondsLeft(checkInMinutesRef.current * 60);
+        }
         consumeBackgroundCheckInState().then((bgState) => {
-          if (bgState && bgState.markedAwayAt > wasHiddenAt) {
+          if (bgState && wasHiddenAt && bgState.markedAwayAt > wasHiddenAt) {
             setIsSessionActive(false);
             setSeatedSpot(null);
             setCheckInPromptOpen(false);
             const [lx, lz] = ZONE_META.LOBBY.spawn;
             setWalkGoal({ x: lx, z: lz, token: Date.now() });
             setAwayPausedZone(s.zone);
-            return;
-          }
-          if (bgState && bgState.lastConfirmedAt > wasHiddenAt && checkInMinutesRef.current > 0) {
-            checkInDueAtRef.current =
-              bgState.lastConfirmedAt + checkInMinutesRef.current * 60 * 1000;
-            setCheckInPromptOpen(false);
-            setCheckInSecondsLeft(
-              Math.max(0, Math.ceil((checkInDueAtRef.current - Date.now()) / 1000)),
-            );
-            return;
-          }
-          if (elapsed > 1 && s.isSessionActive) {
-            const checkInEligible =
-              isCheckInEligibleZone(s.zone, activeMeetingIdRef.current) &&
-              checkInMinutesRef.current > 0 &&
-              !awayPausedZoneRef.current;
-            let capped = Math.min(elapsed, 6 * 3600);
-            let shouldPromptCheckIn = false;
-            if (checkInEligible) {
-              const remainingBeforeDue = Math.max(
-                0,
-                Math.floor((checkInDueAtRef.current - wasHiddenAt) / 1000),
-              );
-              if (elapsed >= remainingBeforeDue) {
-                capped = remainingBeforeDue;
-                shouldPromptCheckIn = true;
-              }
-            }
-            if (capped > 0) {
-              if (ZONE_META[s.zone].isFocus) {
-                setFocusSeconds((v) => v + capped);
-              } else if (ZONE_META[s.zone].isBreak) {
-                setBreakSeconds((v) => v + capped);
-              }
-              setZoneSeconds((prev) => ({ ...prev, [s.zone]: (prev[s.zone] ?? 0) + capped }));
-            }
-            if ((shouldPromptCheckIn || (bgState && bgState.needsPromptAt > 0)) && !checkInPromptOpenRef.current) {
-              checkInResponseDueAtRef.current = Date.now() + CHECK_IN_RESPONSE_SECONDS * 1000;
-              setCheckInRespondSeconds(CHECK_IN_RESPONSE_SECONDS);
-              setCheckInSecondsLeft(0);
-              setCheckInPromptOpen(true);
-              if (!(bgState && bgState.needsPromptAt > 0)) {
-                startCheckInAlert(checkInAlertModeRef.current, checkInSoundIdRef.current);
-              }
-            }
           }
         });
       }
@@ -1975,9 +2099,29 @@ export default function App() {
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, []);
 
+  // Automatically pause timer in non-tracking zones (center Lobby, Rest Room, Lecturer Room) or when unseated
   useEffect(() => {
-    if (!isSessionActive) return;
+    const canTrackZone = ZONE_META[zone].isFocus || ZONE_META[zone].isBreak || activeMeetingId !== null;
+    if (!canTrackZone || (!seatedSpot && activeMeetingId === null)) {
+      setIsSessionActive(false);
+    }
+  }, [zone, seatedSpot, activeMeetingId]);
+
+  useEffect(() => {
+    if (!isSessionActive || !isAppVisible) return;
+    if (!ZONE_META[zone].isFocus && !ZONE_META[zone].isBreak) return;
     const id = window.setInterval(() => {
+      const nowDate = getLocalDateIso();
+      if (nowDate !== todayDateRef.current) {
+        todayDateRef.current = nowDate;
+        setFocusSeconds(0);
+        setBreakSeconds(0);
+        setZoneSeconds({ ...EMPTY_ZONES });
+        const nextPlan = loadTodayPlan();
+        setDailyPlan(nextPlan);
+        setPlanDoneToday(Boolean(nextPlan));
+        return;
+      }
       if (ZONE_META[zone].isFocus) {
         setFocusSeconds((s) => s + 1);
       } else if (ZONE_META[zone].isBreak) {
@@ -1986,17 +2130,18 @@ export default function App() {
       setZoneSeconds((prev) => ({ ...prev, [zone]: (prev[zone] ?? 0) + 1 }));
     }, 1000);
     return () => window.clearInterval(id);
-  }, [isSessionActive, zone]);
+  }, [isSessionActive, isAppVisible, zone]);
 
   // Native Android live chronometer notification in the status/notification bar (no per-second bridge spam)
   useEffect(() => {
-    const active = enteredLobby && authSession !== null && (isSessionActive || activeMeetingId !== null);
+    const inMeeting = activeMeetingId !== null && zone === 'MEETING_ROOM';
+    const canTrack = ZONE_META[zone].isFocus || ZONE_META[zone].isBreak || inMeeting;
+    const active = enteredLobby && authSession !== null && isAppVisible && canTrack && (isSessionActive || inMeeting);
     if (!active) {
       clearStudyTimerNotification();
       return;
     }
     const s = timerSnapshotRef.current;
-    const inMeeting = activeMeetingId !== null;
     const isBreak = !inMeeting && zone === 'LOUNGE';
     const title = inMeeting
       ? 'bervic Study Center · Meeting'
@@ -2012,17 +2157,24 @@ export default function App() {
         ? s.breakSeconds
         : s.focusSeconds;
     showStudyTimerNotification(title, text, elapsedSec);
-  }, [enteredLobby, authSession?.user.id, isSessionActive, zone, activeMeetingId]);
+  }, [enteredLobby, authSession?.user.id, isAppVisible, isSessionActive, zone, activeMeetingId]);
 
   // Mirror running timer in the desktop browser tab title & Electron system tray tooltip
   useEffect(() => {
-    const active = enteredLobby && authSession !== null && (isSessionActive || activeMeetingId !== null);
+    const inMeeting = activeMeetingId !== null && zone === 'MEETING_ROOM';
+    const canTrack = ZONE_META[zone].isFocus || ZONE_META[zone].isBreak || inMeeting;
+    const active = enteredLobby && authSession !== null && isAppVisible && canTrack && (isSessionActive || inMeeting);
     if (!active) {
-      document.title = 'bervic Study Center';
-      updateDesktopTrayTimer('bervic Study Center', false);
+      const pausedTitle =
+        !isAppVisible
+          ? 'Paused (Minimized) · bervic Study Center'
+          : zone === 'REST_ROOM'
+            ? 'Paused (Rest Room) · bervic Study Center'
+            : 'bervic Study Center';
+      document.title = pausedTitle;
+      updateDesktopTrayTimer(pausedTitle, false);
       return;
     }
-    const inMeeting = activeMeetingId !== null;
     const isBreak = !inMeeting && zone === 'LOUNGE';
     const label = inMeeting ? 'Meeting' : ZONE_META[zone].shortLabel;
     const sec = inMeeting
@@ -2033,15 +2185,22 @@ export default function App() {
     const text = `${formatHms(sec)} · ${label} · bervic Study Center`;
     document.title = text;
     updateDesktopTrayTimer(text, true);
-  }, [enteredLobby, authSession?.user.id, isSessionActive, activeMeetingId, zone, focusSeconds, breakSeconds, zoneSeconds.MEETING_ROOM]);
+  }, [enteredLobby, authSession?.user.id, isAppVisible, isSessionActive, activeMeetingId, zone, focusSeconds, breakSeconds, zoneSeconds.MEETING_ROOM]);
 
-  // Listen for desktop Electron main-process alarm triggers (60s looping WAV even when in tray)
-  useEffect(() => subscribeDesktopAlarms(), []);
+  // Listen for desktop Electron main-process alarm triggers (60s looping WAV + Start / Skip 1 hr / Skip today card)
+  useEffect(
+    () =>
+      subscribeDesktopAlarms((payload) => {
+        setMorningAlarmPrompt(payload);
+      }),
+    [],
+  );
 
-  // Configurable AFK / Presence Check-In (NEVER interrupts Exam Hall or Meetings)
+  // Configurable AFK / Presence Check-In (NEVER interrupts Exam Hall, Rest Room, or Meetings)
   const isCheckInTracking =
     enteredLobby &&
     authSession !== null &&
+    isAppVisible &&
     isSessionActive &&
     isCheckInEligibleZone(zone, activeMeetingId) &&
     checkInMinutes > 0 &&
@@ -2131,6 +2290,7 @@ export default function App() {
     setCheckInSecondsLeft(minutes * 60);
     if (minutes <= 0) {
       setCheckInPromptOpen(false);
+      stopNativeAlarmSound();
       cancelCheckInAlarm();
     } else {
       requestWebNotificationPermission();
@@ -2157,22 +2317,15 @@ export default function App() {
     }
   }, [authSession?.accessToken, authSession?.user.email]);
 
-  // Unified single source of truth for exclusive seat occupancy across crowd bots,
-  // live STOMP peers, and Co-Study group members.
+  // Unified single source of truth for exclusive seat occupancy across crowd bots
+  // and live STOMP peers actually seated in chairs.
   const occupiedSeatIds = useMemo(() => {
     const set = getCrowdSeatedSeatIds(crowdPeers);
     for (const p of lobbyLivePeers) {
       if (p.state === 'SIT' && p.seatId) set.add(p.seatId);
     }
-    for (const g of roomGroups) {
-      if (g.kind !== 'CO_STUDY') continue;
-      const chairs = computeCoStudyChairs(g.areaId, g.maxMembers);
-      chairs.forEach((ch, idx) => {
-        if (idx < g.approvedMembers.length) set.add(ch.id);
-      });
-    }
     return set;
-  }, [crowdPeers, lobbyLivePeers, roomGroups]);
+  }, [crowdPeers, lobbyLivePeers]);
 
   useEffect(() => {
     occupiedSeatIdsRef.current = occupiedSeatIds;
@@ -2187,16 +2340,13 @@ export default function App() {
     setIdleInRoomSeconds(0);
     setSeatedSpot(seat);
     setZone(seat.zone);
-    setIsSessionActive(true);
-    if (seat.zone === 'DOUBT_CENTER') setModal('doubt');
-    if (seat.zone === 'MEETING_ROOM') {
-      // Lobby lecturer or already-admitted member enters collaboration stage / full meeting directory
-      setModal(activeMeetingId ? 'meeting-board' : 'meeting-access');
-    }
-    if (seat.zone === 'CO_STUDY' && !myCoStudyGroup) setModal('costudy-access');
-    if (seat.zone === 'LECTURER_ROOM') {
+    if (seat.zone === 'REST_ROOM') {
+      setIsSessionActive(false);
+      showToast('Resting in Rest Room — timer paused completely');
+    } else if (seat.zone === 'LECTURER_ROOM') {
       const isGuestChair = seat.seatId.startsWith('lecturer-guest-');
       if (isGuestChair && (invitedToLecturerRoom || isActiveHallLecturer)) {
+        setIsSessionActive(false);
         showToast(
           isActiveHallLecturer
             ? 'Seated in visitor chair'
@@ -2206,11 +2356,21 @@ export default function App() {
       }
       if (!isActiveHallLecturer) {
         setSeatedSpot(null);
+        setIsSessionActive(false);
         showToast('Lecturers only — only this lobby’s lecturer can sit in the lecturer chair.');
         return;
       }
+      setIsSessionActive(false);
       setModal('lecturer');
+    } else {
+      setIsSessionActive(ZONE_META[seat.zone].isFocus || ZONE_META[seat.zone].isBreak);
     }
+    if (seat.zone === 'DOUBT_CENTER') setModal('doubt');
+    if (seat.zone === 'MEETING_ROOM') {
+      // Lobby lecturer or already-admitted member enters collaboration stage / full meeting directory
+      setModal(activeMeetingId ? 'meeting-board' : 'meeting-access');
+    }
+    if (seat.zone === 'CO_STUDY' && !myCoStudyGroup) setModal('costudy-access');
   }, [activeMeetingId, occupiedSeatIds, seatedSpot?.seatId, showToast, isActiveHallLecturer, invitedToLecturerRoom, myCoStudyGroup]);
 
   // Finds the first open seat in a zone — or dynamically spawns an N+1th overflow seat if full!
@@ -2225,6 +2385,18 @@ export default function App() {
         }
       }
     }
+    if (z === 'REST_ROOM') {
+      const restPeerCount = lobbyLivePeers.filter(
+        (p) => p.zone === 'REST_ROOM' || p.seatId?.startsWith('rest-lounger-'),
+      ).length;
+      const bedSpots = computeRestRoomBeds(restPeerCount + (seatedSpot?.zone === 'REST_ROOM' ? 1 : 0)).map(
+        (b) => b.seat,
+      );
+      const freeBed = bedSpots.find((s) => !occupiedSeatIds.has(s.seatId) || seatedSpot?.seatId === s.seatId);
+      if (freeBed) return freeBed;
+      const extraBed = computeRestRoomBeds(bedSpots.length);
+      return extraBed[extraBed.length - 1].seat;
+    }
     const baseSeats = z === 'CO_STUDY' ? coStudyCandidates : SEATS.filter((s) => s.zone === z);
     const existingOverflow = overflowSeats.filter((o) => o.seat.zone === z).map((o) => o.seat);
     const candidates = [...baseSeats, ...existingOverflow];
@@ -2236,7 +2408,7 @@ export default function App() {
     setOverflowSeats((prev) => [...prev, created]);
     showToast(`${ZONE_META[z].shortLabel} was full — added seat ${created.seat.seatId}!`);
     return created.seat;
-  }, [roomGroups, overflowSeats, occupiedSeatIds, seatedSpot?.seatId, showToast]);
+  }, [roomGroups, overflowSeats, occupiedSeatIds, seatedSpot?.seatId, seatedSpot?.zone, lobbyLivePeers, showToast]);
 
   // Reset idle auto-seat timer whenever player manually moves or changes room
   const handleActivity = useCallback(() => {
@@ -2257,8 +2429,10 @@ export default function App() {
       return;
     }
     const [hStr, mStr] = plan.startTime.split(':');
-    const hour = Math.max(0, Math.min(23, Number(hStr) || 6));
-    const minute = Math.max(0, Math.min(59, Number(mStr) || 0));
+    const parsedH = Number(hStr);
+    const parsedM = Number(mStr);
+    const hour = Number.isInteger(parsedH) && parsedH >= 0 && parsedH <= 23 ? parsedH : 6;
+    const minute = Number.isInteger(parsedM) && parsedM >= 0 && parsedM <= 59 ? parsedM : 0;
     scheduleMorningStudyAlarm({
       hour,
       minute,
@@ -2348,7 +2522,7 @@ export default function App() {
             token: Date.now(),
             autoSitSeat: targetSeat,
           });
-          showToast(`Auto-seating in ${targetSeat.seatId} after 30s idle.`);
+          showToast(`Auto-seating in ${targetSeat.seatId}.`);
           return 0;
         }
         return prev + 1;
@@ -2379,6 +2553,7 @@ export default function App() {
 
   const walkToZone = (z: ZoneType) => {
     setSeatedSpot(null);
+    setIsSessionActive(false);
     setIdleInRoomSeconds(0);
     if (z === 'LECTURER_ROOM' && !isActiveHallLecturer) {
       showToast('Lecturers only — only this lobby’s lecturer can access this room.');
@@ -2668,10 +2843,7 @@ export default function App() {
     }
     const q = codeOrTitle.trim().toLowerCase();
     const target = roomGroups.find(
-      (g) =>
-        g.kind === 'MEETING' &&
-        ((g.inviteCode && g.inviteCode.toLowerCase() === q) ||
-          g.title.trim().toLowerCase() === q),
+      (g) => g.kind === 'MEETING' && Boolean(g.inviteCode && g.inviteCode.toLowerCase() === q),
     );
     if (!target) {
       return {
@@ -2792,16 +2964,145 @@ export default function App() {
     .filter((g) => g.kind === 'CO_STUDY' && g.myStatus === 'HOST')
     .reduce((sum, g) => sum + g.pendingRequests.filter((r) => r.state === 'PENDING').length, 0);
 
+  const renderMorningAlarmPrompt = () => {
+    if (!morningAlarmPrompt) return null;
+    return (
+      <div
+        style={{
+          position: 'fixed',
+          top: 16,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          zIndex: 105,
+          width: 'min(380px, 92vw)',
+          background: 'linear-gradient(180deg, #FFFDF7 0%, #F7F1E2 100%)',
+          border: '1.5px solid rgba(245, 170, 8, 0.65)',
+          borderRadius: 20,
+          padding: 16,
+          boxShadow: '0 16px 40px rgba(30, 33, 31, 0.22)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 10,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 12,
+              background: 'rgba(245,170,8,0.18)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+          >
+            <Clock size={18} color="#9C6D00" />
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 14, fontWeight: 800, color: '#1E211F' }}>
+              {morningAlarmPrompt.title}
+            </div>
+            <div style={{ fontSize: 11.5, color: '#5F635D', fontWeight: 600 }}>
+              {morningAlarmPrompt.body}
+            </div>
+          </div>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 7 }}>
+          <button
+            onClick={() => {
+              startMorningStudyAlarmNow();
+              setMorningAlarmPrompt(null);
+            }}
+            style={{
+              border: 'none',
+              borderRadius: 999,
+              padding: '8px 10px',
+              fontSize: 12,
+              fontWeight: 800,
+              background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+              color: '#1E211F',
+              cursor: 'pointer',
+            }}
+          >
+            Start now
+          </button>
+          <button
+            onClick={() => {
+              snoozeMorningStudyAlarm1h();
+              setMorningAlarmPrompt(null);
+              showToast('Alarm snoozed — will ring again in 1 hour');
+            }}
+            style={{
+              border: '1px solid rgba(59,110,140,0.35)',
+              borderRadius: 999,
+              padding: '8px 10px',
+              fontSize: 12,
+              fontWeight: 700,
+              background: 'rgba(59,110,140,0.1)',
+              color: 'var(--slate)',
+              cursor: 'pointer',
+            }}
+          >
+            Skip 1 hr
+          </button>
+          <button
+            onClick={() => {
+              skipMorningStudyAlarmToday();
+              setMorningAlarmPrompt(null);
+              showToast('Morning alarm skipped for today');
+            }}
+            style={{
+              border: '1px solid rgba(44,48,46,0.14)',
+              borderRadius: 999,
+              padding: '8px 10px',
+              fontSize: 12,
+              fontWeight: 700,
+              background: '#fff',
+              color: '#575B54',
+              cursor: 'pointer',
+            }}
+          >
+            Skip today
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderCallOverlays = () => (
+    <>
+      {outgoingCall && (
+        <OutgoingCallCard
+          friendName={outgoingCall.friendName}
+          onCancel={handleCancelOutgoingCall}
+        />
+      )}
+      {incomingCall && (
+        <IncomingCallModal
+          call={incomingCall}
+          onAccept={handleAnswerIncomingCall}
+          onDecline={handleDeclineIncomingCall}
+        />
+      )}
+      {renderMorningAlarmPrompt()}
+    </>
+  );
+
   if (!authSession) {
     return (
-      <SignInScreen
-        busy={authBusy}
-        error={authError}
-        onGoogleSignIn={handleGoogleSignIn}
-        onPasswordLogin={handlePasswordLogin}
-        onPasswordRegister={handlePasswordRegister}
-        onClearError={() => setAuthError(null)}
-      />
+      <>
+        <SignInScreen
+          busy={authBusy}
+          error={authError}
+          onGoogleSignIn={handleGoogleSignIn}
+          onPasswordLogin={handlePasswordLogin}
+          onPasswordRegister={handlePasswordRegister}
+          onClearError={() => setAuthError(null)}
+        />
+        {renderCallOverlays()}
+      </>
     );
   }
 
@@ -2936,9 +3237,10 @@ export default function App() {
             if (res.ok) setEnteredLobby(true);
             return res;
           }}
-          onSignOut={handleGoogleSignOut}
+          onSignOut={() => void handleGoogleSignOut()}
         />
         {renderLobbyInviteBanner()}
+        {renderCallOverlays()}
       </>
     );
   }
@@ -2946,40 +3248,44 @@ export default function App() {
   // Step 3: Sign-In -> Lobby Hub -> Daily Study Plan page -> 3D Lobby (once per day)
   if (!planDoneToday) {
     return (
-      <DailyPlanModal
-        asPage
-        existingPlan={dailyPlan}
-        focusSeconds={focusSeconds}
-        onSave={(saved) => {
-          setDailyPlan(saved);
-          setPlanDoneToday(true);
-          if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
-            saveCloudPreferences(authSession.accessToken, planToCloudPayload(saved)).catch(() => {});
-          }
-          const wakeText =
-            saved.wakeMode === 'off'
-              ? 'Morning alarm off'
-              : saved.wakeMode === 'notification'
-                ? `Popup at ${formatTime12h(saved.startTime)}`
-                : `Alarm at ${formatTime12h(saved.startTime)}`;
-          showToast(`Saved: ${saved.goalHours}h goal · ${wakeText}`);
-        }}
-        onSkip={() => {
-          const last = dailyPlan ?? loadDailyPlan();
-          const saved = saveDailyPlan({
-            startTime: last?.startTime ?? '06:00',
-            goalHours: last?.goalHours ?? 6,
-            wakeMode: last?.wakeMode ?? 'alarm',
-            busyBlocks: last?.busyBlocks ?? [],
-            skipped: true,
-          });
-          setDailyPlan(saved);
-          setPlanDoneToday(true);
-          if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
-            saveCloudPreferences(authSession.accessToken, planToCloudPayload(saved)).catch(() => {});
-          }
-        }}
-      />
+      <>
+        <DailyPlanModal
+          asPage
+          existingPlan={dailyPlan}
+          focusSeconds={focusSeconds}
+          onSave={(saved) => {
+            setDailyPlan(saved);
+            setPlanDoneToday(true);
+            if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+              saveCloudPreferences(authSession.accessToken, planToCloudPayload(saved)).catch(() => {});
+            }
+            const wakeText =
+              saved.wakeMode === 'off'
+                ? 'Morning alarm off'
+                : saved.wakeMode === 'notification'
+                  ? `Popup at ${formatTime12h(saved.startTime)}`
+                  : `Alarm at ${formatTime12h(saved.startTime)}`;
+            showToast(`Saved: ${saved.goalHours}h goal · ${wakeText}`);
+          }}
+          onSkip={() => {
+            const last = dailyPlan ?? loadDailyPlan();
+            const saved = saveDailyPlan({
+              startTime: last?.startTime ?? '06:00',
+              goalHours: last?.goalHours ?? 6,
+              wakeMode: last?.wakeMode ?? 'alarm',
+              busyBlocks: last?.busyBlocks ?? [],
+              skipped: true,
+            });
+            setDailyPlan(saved);
+            setPlanDoneToday(true);
+            if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+              saveCloudPreferences(authSession.accessToken, planToCloudPayload(saved)).catch(() => {});
+            }
+          }}
+        />
+        {renderLobbyInviteBanner()}
+        {renderCallOverlays()}
+      </>
     );
   }
 
@@ -3015,7 +3321,10 @@ export default function App() {
         onApproachMeetingDoor={() => setModal('meeting-access')}
         onZoneChange={setZone}
         onNearSeatChange={setNearSeat}
-        onStandUp={() => setSeatedSpot(null)}
+        onStandUp={() => {
+          setSeatedSpot(null);
+          setIsSessionActive(false);
+        }}
         peerCount={crowdPeers}
         onFps={setLiveFps}
       />
@@ -3038,112 +3347,50 @@ export default function App() {
         <div
           className="hud-pill"
           style={{
-            padding: showHudDetails ? '8px 12px' : '6px 11px',
+            padding: '6px 11px',
             display: 'flex',
-            flexDirection: 'column',
-            gap: showHudDetails ? 6 : 0,
+            alignItems: 'center',
+            gap: 8,
             pointerEvents: 'auto',
             maxWidth: 'min(360px, 68vw)',
           }}
         >
-          <button
-            onClick={() => setShowHudDetails((v) => !v)}
-            title={showHudDetails ? 'Minimize room details' : 'Expand room details & classrooms'}
+          <span
             style={{
-              border: 'none',
-              background: 'transparent',
-              padding: 0,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              color: 'var(--ink)',
-              textAlign: 'left',
+              width: 9,
+              height: 9,
+              borderRadius: '50%',
+              background: meta.color,
+              flexShrink: 0,
+            }}
+          />
+          <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink)', whiteSpace: 'nowrap' }}>
+            {meta.shortLabel}
+          </span>
+          <span
+            style={{
+              fontSize: 10.5,
+              fontWeight: 700,
+              padding: '1px 6px',
+              borderRadius: 6,
+              background: 'rgba(122,79,125,0.14)',
+              color: '#7a4f7d',
+              whiteSpace: 'nowrap',
             }}
           >
+            {activeHall.name}
+          </span>
+          {activeHall.examMode && (
             <span
               style={{
-                width: 9,
-                height: 9,
-                borderRadius: '50%',
-                background: meta.color,
-                flexShrink: 0,
-              }}
-            />
-            <span style={{ fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap' }}>
-              {meta.shortLabel}
-            </span>
-            <span
-              style={{
-                fontSize: 10.5,
-                fontWeight: 700,
-                padding: '1px 6px',
-                borderRadius: 6,
-                background: 'rgba(122,79,125,0.14)',
-                color: '#7a4f7d',
+                fontSize: 9.5,
+                fontWeight: 800,
+                color: '#c44e48',
                 whiteSpace: 'nowrap',
               }}
             >
-              {activeHall.name}
+              SILENT
             </span>
-            {activeHall.examMode && (
-              <span
-                style={{
-                  fontSize: 9.5,
-                  fontWeight: 800,
-                  color: '#c44e48',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                SILENT
-              </span>
-            )}
-            {showHudDetails ? (
-              <ChevronUp size={14} style={{ color: 'var(--ink-muted)', marginLeft: 2 }} />
-            ) : (
-              <ChevronDown size={14} style={{ color: 'var(--ink-muted)', marginLeft: 2 }} />
-            )}
-          </button>
-
-          {showHudDetails && (
-            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <button
-                onClick={() => {
-                  setShowHudDetails(false);
-                  setSeatedSpot(null);
-                  setActiveMeetingId(null);
-                  setWalkGoal(null);
-                  setIdleInRoomSeconds(0);
-                  setEnteredLobby(false);
-                }}
-                style={{
-                  border: '1px solid var(--slate)',
-                  background: 'var(--slate)',
-                  color: '#fff',
-                  borderRadius: 8,
-                  padding: '5px 10px',
-                  fontSize: 11.5,
-                  fontWeight: 700,
-                }}
-              >
-                Lobbies
-              </button>
-              {authSession && (
-                <button
-                  onClick={handleGoogleSignOut}
-                  style={{
-                    border: '1px solid var(--danger)',
-                    background: 'rgba(196,78,72,0.1)',
-                    color: 'var(--danger)',
-                    borderRadius: 8,
-                    padding: '5px 10px',
-                    fontSize: 11.5,
-                    fontWeight: 700,
-                  }}
-                >
-                  Sign out
-                </button>
-              )}
-            </div>
           )}
         </div>
 
@@ -3153,7 +3400,13 @@ export default function App() {
               setNavMenu(null);
               setModal('checkin');
             }}
-            title="Presence check-in timer"
+            title={
+              zone === 'REST_ROOM'
+                ? 'Rest Room — timer completely paused'
+                : !isSessionActive
+                  ? 'Timer paused — sit in a study room or Lounge to track time'
+                  : 'Presence check-in timer'
+            }
             className="hud-pill"
             style={{
               padding: '5px 10px',
@@ -3168,11 +3421,26 @@ export default function App() {
               style={{
                 fontSize: 11.5,
                 fontWeight: 600,
-                color: zone === 'LOUNGE' ? 'var(--terracotta)' : 'var(--ink)',
+                color:
+                  zone === 'LOUNGE'
+                    ? 'var(--terracotta)'
+                    : zone === 'REST_ROOM'
+                      ? '#566b61'
+                      : !isSessionActive
+                        ? 'var(--ink-muted)'
+                        : 'var(--ink)',
                 whiteSpace: 'nowrap',
               }}
             >
-              {formatHms(zone === 'LOUNGE' ? breakSeconds : focusSeconds)}
+              {zone === 'REST_ROOM'
+                ? `Rest · Paused`
+                : zone === 'LOUNGE'
+                  ? isSessionActive
+                    ? `Break ${formatHms(breakSeconds)}`
+                    : `Break · Paused`
+                  : isSessionActive
+                    ? formatHms(focusSeconds)
+                    : `${formatHms(focusSeconds)} · Paused`}
             </span>
           </button>
 
@@ -3454,25 +3722,55 @@ export default function App() {
               {ambientMicOn ? 'Mic On' : 'Speak'}
             </button>
             {myCoStudyGroup && !activeFriendCallRoom && zone !== 'LECTURER_ROOM' && (
-              <button
-                onClick={() => setModal('costudy-access')}
-                style={{
-                  border: '1px solid rgba(44,48,46,0.12)',
-                  borderRadius: 999,
-                  padding: '5px 10px',
-                  fontSize: 11.5,
-                  fontWeight: 700,
-                  background: '#fff',
-                  color: '#3F4441',
-                  cursor: 'pointer',
-                }}
-              >
-                Group{pendingCoStudyCount > 0 ? ` (${pendingCoStudyCount})` : ''}
-              </button>
+              <>
+                <button
+                  onClick={() => setModal('costudy-board')}
+                  style={{
+                    border: '1px solid rgba(217,130,69,0.4)',
+                    borderRadius: 999,
+                    padding: '6px 10px',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    background: 'rgba(217,130,69,0.14)',
+                    color: '#9C511F',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <MonitorUp size={12} /> Share / Board
+                </button>
+                <button
+                  onClick={() => setModal('costudy-access')}
+                  style={{
+                    border: '1px solid rgba(44,48,46,0.12)',
+                    borderRadius: 999,
+                    padding: '5px 10px',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    background: '#fff',
+                    color: '#3F4441',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Group{pendingCoStudyCount > 0 ? ` (${pendingCoStudyCount})` : ''}
+                </button>
+              </>
             )}
             {activeFriendCallRoom && (
               <button
-                onClick={() => setActiveFriendCallRoom(null)}
+                onClick={() => {
+                  if (activeFriendCallRoom.callId && activeFriendCallRoom.targetUserId) {
+                    publishFriendCallRespond(stompClientRef.current, {
+                      callId: activeFriendCallRoom.callId,
+                      targetUserId: activeFriendCallRoom.targetUserId,
+                      responderName: avatarConfigRef.current.displayName || authSession?.user.displayName || 'Caller',
+                      status: 'CANCELLED',
+                    });
+                  }
+                  setActiveFriendCallRoom(null);
+                }}
                 style={{
                   border: 'none',
                   borderRadius: 999,
@@ -3499,7 +3797,10 @@ export default function App() {
         )}
         {seatedSpot && (
           <button
-            onClick={() => setSeatedSpot(null)}
+            onClick={() => {
+              setSeatedSpot(null);
+              setIsSessionActive(false);
+            }}
             style={{
               pointerEvents: 'auto',
               background: 'var(--card-elevated)',
@@ -3718,88 +4019,315 @@ export default function App() {
                 ? ` (${socialUnreadMessages + socialPendingRequests})`
                 : ''}
             </button>
-            <a
-              href="https://studyhub-backend-2qj8.onrender.com/privacy"
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => setNavMenu(null)}
-              style={{
-                border: '1px solid rgba(44,48,46,0.12)',
-                borderRadius: 10,
-                padding: '9px 14px',
-                fontSize: 12.5,
-                fontWeight: 700,
-                color: '#3F4441',
-                background: '#F7F6F1',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                textDecoration: 'none',
-              }}
-            >
-              <Shield size={15} /> Privacy
-            </a>
-            <button
-              onClick={() => {
-                setShowDeleteAccountModal(true);
-                setNavMenu(null);
-              }}
-              style={{
-                border: '1px solid rgba(196,78,72,0.3)',
-                borderRadius: 10,
-                padding: '9px 14px',
-                fontSize: 12.5,
-                fontWeight: 700,
-                color: '#B5403B',
-                background: 'rgba(196,78,72,0.08)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-              }}
-            >
-              <Trash2 size={15} /> Delete
-            </button>
           </div>
         )}
 
-        {navMenu === 'joystick' && (
+        {navMenu === 'profile' && (
           <div
+            className="hud-pill"
             style={{
               pointerEvents: 'auto',
-              padding: 6,
+              padding: 14,
               display: 'flex',
-              gap: 6,
-              justifyContent: 'center',
-              background: 'rgba(255,255,255,0.9)',
-              borderRadius: 999,
-              border: '1px solid rgba(44,48,46,0.08)',
-              boxShadow: '0 8px 24px rgba(30,33,31,0.10)',
-              backdropFilter: 'blur(10px)',
+              flexDirection: 'column',
+              gap: 12,
+              width: 'min(340px, 92vw)',
+              background: '#FFFDF7',
             }}
           >
-            <button
-              onClick={() => {
-                if (showJoystick) joystickRef.current = { x: 0, y: 0 };
-                setShowJoystick((v) => !v);
-              }}
+            {/* Standardized Profile Header */}
+            <div
               style={{
-                border: 'none',
-                borderRadius: 999,
-                padding: '9px 18px',
-                fontSize: 12.5,
-                fontWeight: 700,
-                background: showJoystick
-                  ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)'
-                  : 'transparent',
-                color: '#1E211F',
                 display: 'flex',
                 alignItems: 'center',
-                gap: 6,
-                boxShadow: showJoystick ? '0 4px 12px rgba(245,170,8,0.24)' : 'none',
+                justifyContent: 'space-between',
+                gap: 10,
+                paddingBottom: 10,
+                borderBottom: '1px solid rgba(44,48,46,0.08)',
               }}
             >
-              <Gamepad2 size={15} /> {showJoystick ? 'Hide Joystick' : 'Show Joystick'}
-            </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                <div
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: '50%',
+                    background: 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)',
+                    color: '#1E211F',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontWeight: 800,
+                    fontSize: 14.5,
+                    flexShrink: 0,
+                  }}
+                >
+                  {(avatarConfig.displayName || authSession?.user.displayName || 'S').trim().charAt(0).toUpperCase()}
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <div
+                    style={{
+                      fontSize: 13.5,
+                      fontWeight: 800,
+                      color: '#1E211F',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {avatarConfig.displayName || authSession?.user.displayName || 'Study Learner'}
+                  </div>
+                  <div style={{ fontSize: 11, color: '#686D67', fontWeight: 600 }}>
+                    {role === 'STAFF' ? 'Lecturer' : 'Student'} · {activeHall.name}
+                  </div>
+                </div>
+              </div>
+              <span
+                style={{
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  padding: '3px 9px',
+                  borderRadius: 999,
+                  background: `${ZONE_META[zone].color}16`,
+                  color: ZONE_META[zone].color,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {ZONE_META[zone].shortLabel}
+              </span>
+            </div>
+
+            {/* Uniform 3-Column Quick Actions: Stats, Check-in, Lobbies */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+              <button
+                onClick={() => {
+                  setModal('stats');
+                  setNavMenu(null);
+                }}
+                style={{
+                  border: '1px solid rgba(44,48,46,0.08)',
+                  borderRadius: 12,
+                  padding: '10px 6px',
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  color: '#1E211F',
+                  background: '#F7F5EE',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 5,
+                  cursor: 'pointer',
+                }}
+              >
+                <BarChart3 size={16} color="var(--sage)" />
+                <span>Stats</span>
+              </button>
+              <button
+                onClick={() => {
+                  setModal('checkin');
+                  setNavMenu(null);
+                }}
+                style={{
+                  border: '1px solid rgba(44,48,46,0.08)',
+                  borderRadius: 12,
+                  padding: '10px 6px',
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  color: '#1E211F',
+                  background: '#F7F5EE',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 5,
+                  cursor: 'pointer',
+                }}
+              >
+                <Clock size={16} color="#C78A00" />
+                <span>Check-in</span>
+              </button>
+              <button
+                onClick={() => {
+                  setNavMenu(null);
+                  setSeatedSpot(null);
+                  setActiveMeetingId(null);
+                  setWalkGoal(null);
+                  setIdleInRoomSeconds(0);
+                  setIsSessionActive(false);
+                  setEnteredLobby(false);
+                }}
+                style={{
+                  border: '1px solid rgba(44,48,46,0.08)',
+                  borderRadius: 12,
+                  padding: '10px 6px',
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  color: '#1E211F',
+                  background: '#F7F5EE',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 5,
+                  cursor: 'pointer',
+                }}
+              >
+                <Building2 size={16} color="var(--slate)" />
+                <span>Lobbies</span>
+              </button>
+            </div>
+
+            {/* Grouped Controls Section */}
+            <div
+              style={{
+                borderRadius: 12,
+                border: '1px solid rgba(44,48,46,0.08)',
+                background: '#F7F5EE',
+                overflow: 'hidden',
+              }}
+            >
+              <button
+                onClick={() => {
+                  if (showJoystick) joystickRef.current = { x: 0, y: 0 };
+                  setShowJoystick((v) => !v);
+                }}
+                style={{
+                  width: '100%',
+                  border: 'none',
+                  padding: '11px 12px',
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  background: 'transparent',
+                  color: '#1E211F',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  cursor: 'pointer',
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                  <Gamepad2 size={16} color="#575B54" /> On-Screen Joystick
+                </span>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: showJoystick ? '#9C6D00' : '#747872' }}>
+                    {showJoystick ? 'ON' : 'OFF'}
+                  </span>
+                  <span
+                    style={{
+                      width: 34,
+                      height: 19,
+                      borderRadius: 999,
+                      background: showJoystick ? '#F5AA08' : '#CFCBC1',
+                      position: 'relative',
+                      transition: 'background 0.16s ease',
+                      display: 'inline-block',
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: 15,
+                        height: 15,
+                        borderRadius: '50%',
+                        background: '#fff',
+                        position: 'absolute',
+                        top: 2,
+                        left: showJoystick ? 17 : 2,
+                        boxShadow: '0 1px 3px rgba(0,0,0,0.22)',
+                        transition: 'left 0.16s ease',
+                      }}
+                    />
+                  </span>
+                </span>
+              </button>
+            </div>
+
+            {/* Grouped Account & Legal Section: Privacy, Sign out, Delete */}
+            <div
+              style={{
+                borderRadius: 12,
+                border: '1px solid rgba(44,48,46,0.08)',
+                background: '#F7F5EE',
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+              }}
+            >
+              <a
+                href="https://studyhub-backend-2qj8.onrender.com/privacy"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setNavMenu(null)}
+                style={{
+                  padding: '10px 12px',
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  color: '#1E211F',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  textDecoration: 'none',
+                  borderBottom: '1px solid rgba(44,48,46,0.06)',
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                  <Shield size={15} color="#575B54" /> Privacy Policy
+                </span>
+                <ChevronRight size={15} color="#8D918B" />
+              </a>
+              {authSession && (
+                <button
+                  onClick={() => {
+                    setNavMenu(null);
+                    void handleGoogleSignOut();
+                  }}
+                  style={{
+                    width: '100%',
+                    border: 'none',
+                    borderBottom: '1px solid rgba(44,48,46,0.06)',
+                    background: 'transparent',
+                    padding: '10px 12px',
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: '#1E211F',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                    <LogOut size={15} color="#575B54" /> Sign out
+                  </span>
+                  <ChevronRight size={15} color="#8D918B" />
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  setShowDeleteAccountModal(true);
+                  setNavMenu(null);
+                }}
+                style={{
+                  width: '100%',
+                  border: 'none',
+                  background: 'transparent',
+                  padding: '10px 12px',
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  color: '#B5403B',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  cursor: 'pointer',
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                  <Trash2 size={15} color="#B5403B" /> Delete Account
+                </span>
+                <ChevronRight size={15} color="#C78A86" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -3901,27 +4429,27 @@ export default function App() {
           </button>
 
           <button
-            onClick={() => setNavMenu((m) => (m === 'joystick' ? null : 'joystick'))}
+            onClick={() => setNavMenu((m) => (m === 'profile' ? null : 'profile'))}
             style={{
               border: 'none',
               borderRadius: 999,
               padding: '8px 14px',
               fontSize: 12.5,
               fontWeight: 700,
-              color: navMenu === 'joystick' ? '#1E211F' : '#575B54',
+              color: navMenu === 'profile' ? '#1E211F' : '#575B54',
               background:
-                navMenu === 'joystick'
+                navMenu === 'profile'
                   ? 'linear-gradient(180deg, #FFC424 0%, #F5AA08 100%)'
                   : 'transparent',
-              boxShadow: navMenu === 'joystick' ? '0 4px 12px rgba(245,170,8,0.24)' : 'none',
+              boxShadow: navMenu === 'profile' ? '0 4px 12px rgba(245,170,8,0.24)' : 'none',
               display: 'flex',
               alignItems: 'center',
               gap: 6,
               whiteSpace: 'nowrap',
             }}
           >
-            <Gamepad2 size={15} />
-            <span>Joystick</span>
+            <UserCog size={15} />
+            <span>Profile</span>
             <ChevronUp className="nav-chevron" size={13} style={{ opacity: 0.65 }} />
           </button>
         </div>
@@ -4010,8 +4538,8 @@ export default function App() {
                   autoSitSeat: seatSpot,
                 });
               }
-              setModal(null);
-              showToast(`Joined ${session.title} — tap Speak below to talk with your group!`);
+              setModal('costudy-board');
+              showToast(`Joined ${session.title} — Mic, Camera & Screen Share ready!`);
             }
           }}
           onClose={() => {
@@ -4032,18 +4560,21 @@ export default function App() {
         />
       )}
 
-      {(modal === 'doubt' || modal === 'meeting-board') && (
+      {(modal === 'doubt' || modal === 'meeting-board' || modal === 'costudy-board') && (
         <DoubtWhiteboardModal
-          mode={modal === 'meeting-board' ? 'meeting' : 'doubt'}
+          mode={modal === 'doubt' ? 'doubt' : 'meeting'}
           currentUserName={avatarConfig.displayName || authSession?.user.displayName || 'Study Learner'}
           myUserId={authSession?.user.id}
           accessToken={authSession?.accessToken}
           stompClient={stompClientRef.current}
+          stompStatus={stompStatus}
           isLobbyLecturer={isActiveHallLecturer}
           activeMeeting={
-            activeMeetingId
-              ? roomGroups.find((g) => g.id === activeMeetingId) ?? null
-              : null
+            modal === 'costudy-board'
+              ? myCoStudyGroup
+              : activeMeetingId
+                ? roomGroups.find((g) => g.id === activeMeetingId) ?? null
+                : null
           }
           tickets={tickets}
           onSendMeetingMessage={(meetingId, text) => {
@@ -4113,6 +4644,17 @@ export default function App() {
             );
           }}
           onLeaveMeeting={() => {
+            if (modal === 'costudy-board') {
+              const leftId = myCoStudyGroup?.id;
+              setModal(null);
+              setSeatedSpot(null);
+              setWalkGoal({ x: 2.4, z: 1.2, token: Date.now() });
+              if (leftId && authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+                leaveRoomGroupApi(authSession.accessToken, leftId).catch(() => {});
+              }
+              showToast('Left Co-Study group');
+              return;
+            }
             const leftId = activeMeetingId;
             setActiveMeetingId(null);
             setModal(null);
@@ -4193,7 +4735,13 @@ export default function App() {
           examResults={examResults}
           onAddExam={() => {
             setModal(null);
+            setEditingExam(null);
             setExamPromptDuration(0);
+          }}
+          onEditExam={(exam) => {
+            setModal(null);
+            setEditingExam(exam);
+            setExamPromptDuration(exam.durationSeconds);
           }}
           onDeleteExam={(id) => {
             setExamResults(deleteExamResult(id));
@@ -4209,20 +4757,31 @@ export default function App() {
         <ExamResultModal
           defaultExamHint={activeHall.subjectTag || activeHall.name}
           durationSeconds={examPromptDuration}
-          onSave={(entry) => {
-            const next = saveExamResult(entry);
-            setExamResults(next);
-            setExamPromptDuration(null);
-            if (next[0] && authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
-              pushExamResult(authSession.accessToken, next[0]).catch(() => {});
+          initialRecord={editingExam}
+          onSave={(entry, opts) => {
+            const { list, saved } = saveExamResult(entry, opts.existing);
+            setExamResults(list);
+            if (!opts.keepOpen) {
+              setExamPromptDuration(null);
+              setEditingExam(null);
+            }
+            if (authSession?.accessToken && !authSession.user.email.endsWith('@studyhub.local')) {
+              pushExamResult(authSession.accessToken, saved).catch(() => {});
             }
             const pct =
               entry.totalMarks > 0
                 ? Math.round((entry.marksObtained / entry.totalMarks) * 100)
                 : 0;
-            showToast(`Saved: ${entry.examName} (${entry.marksObtained}/${entry.totalMarks} · ${pct}%)`);
+            showToast(
+              opts.existing
+                ? `Updated: ${entry.examName} (${entry.marksObtained}/${entry.totalMarks} · ${pct}%)`
+                : `Saved: ${entry.examName} (${entry.marksObtained}/${entry.totalMarks} · ${pct}%)`,
+            );
           }}
-          onSkip={() => setExamPromptDuration(null)}
+          onSkip={() => {
+            setExamPromptDuration(null);
+            setEditingExam(null);
+          }}
         />
       )}
 
@@ -4324,21 +4883,6 @@ export default function App() {
             setSocialPendingRequests(reqCount);
           }}
           onClose={() => setModal(null)}
-        />
-      )}
-
-      {outgoingCall && (
-        <OutgoingCallCard
-          friendName={outgoingCall.friendName}
-          onCancel={handleCancelOutgoingCall}
-        />
-      )}
-
-      {incomingCall && (
-        <IncomingCallModal
-          call={incomingCall}
-          onAccept={handleAnswerIncomingCall}
-          onDecline={handleDeclineIncomingCall}
         />
       )}
 
@@ -4744,6 +5288,7 @@ export default function App() {
         </div>
       )}
       {renderLobbyInviteBanner()}
+      {renderCallOverlays()}
       {/* In-app Permanent Account Deletion Confirmation Modal (Google Play Requirement) */}
       {showDeleteAccountModal && (
         <div
@@ -4826,7 +5371,7 @@ export default function App() {
                       await deleteMyAccountApi(authSession.accessToken);
                     }
                     setShowDeleteAccountModal(false);
-                    await handleGoogleSignOut();
+                    await handleGoogleSignOut({ skipRemote: true });
                     showToast('Your account and data were permanently deleted.');
                   } catch (err) {
                     showToast(err instanceof Error ? err.message : 'Failed to delete account');

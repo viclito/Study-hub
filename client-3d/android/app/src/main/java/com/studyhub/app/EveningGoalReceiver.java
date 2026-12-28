@@ -201,7 +201,7 @@ public class EveningGoalReceiver extends BroadcastReceiver {
         int h = sec / 3600;
         int m = (sec % 3600) / 60;
         if (h > 0) return m > 0 ? h + "h " + m + "m" : h + "h";
-        return Math.max(1, m) + "m";
+        return m + "m";
     }
 
     @Override

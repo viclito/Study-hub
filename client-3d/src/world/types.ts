@@ -6,6 +6,7 @@ export type ZoneType =
   | 'CO_STUDY'
   | 'MEETING_ROOM'
   | 'LOUNGE'
+  | 'REST_ROOM'
   | 'LECTURER_ROOM';
 
 export type UserRole = 'STUDENT' | 'STAFF';
@@ -117,6 +118,17 @@ export const ZONE_META: Record<ZoneType, ZoneMeta> = {
     voiceAllowed: true,
     spawn: [12.5, 11.0],
     bounds: { xMin: 4, xMax: 28, zMin: 6, zMax: 16 },
+  },
+  REST_ROOM: {
+    type: 'REST_ROOM',
+    label: 'Rest Room (Timer Paused)',
+    shortLabel: 'Rest Room',
+    color: '#6e7f77',
+    isFocus: false,
+    isBreak: false,
+    voiceAllowed: false,
+    spawn: [30.2, 11.0],
+    bounds: { xMin: 28, xMax: 38, zMin: 6, zMax: 16 },
   },
   LECTURER_ROOM: {
     type: 'LECTURER_ROOM',

@@ -38,6 +38,9 @@ public class UserExamResultEntity {
     @Column(name = "created_at_ms", nullable = false)
     private long createdAtMs;
 
+    @Column(name = "subjects_json", nullable = false)
+    private String subjectsJson = "[]";
+
     public UserExamResultEntity() {}
 
     public UserExamResultEntity(
@@ -71,6 +74,7 @@ public class UserExamResultEntity {
     public int getDurationSeconds() { return durationSeconds; }
     public LocalDate getExamDate() { return examDate; }
     public long getCreatedAtMs() { return createdAtMs; }
+    public String getSubjectsJson() { return subjectsJson == null ? "[]" : subjectsJson; }
 
     public void setExamName(String examName) { this.examName = examName; }
     public void setMarksObtained(double marksObtained) { this.marksObtained = marksObtained; }
@@ -78,4 +82,5 @@ public class UserExamResultEntity {
     public void setDurationSeconds(int durationSeconds) { this.durationSeconds = durationSeconds; }
     public void setExamDate(LocalDate examDate) { this.examDate = examDate; }
     public void setCreatedAtMs(long createdAtMs) { this.createdAtMs = createdAtMs; }
+    public void setSubjectsJson(String subjectsJson) { this.subjectsJson = (subjectsJson == null || subjectsJson.isBlank()) ? "[]" : subjectsJson; }
 }

@@ -48,7 +48,7 @@ class StudyHallServiceTest {
     }
 
     @Test
-    void staffCanCreateThreeDistinctOrSameSubjectAtmospheres() {
+    void staffCanCreateOneActiveLobbyAndSecondIsRejected() {
         StudyHallRepository halls = mock(StudyHallRepository.class);
         UserRepository users = mock(UserRepository.class);
         SimpMessagingTemplate broker = mock(SimpMessagingTemplate.class);
@@ -66,29 +66,23 @@ class StudyHallServiceTest {
         staff.setRole(UserRole.STAFF);
         when(users.findById(staffId)).thenReturn(Optional.of(staff));
         when(halls.save(any(StudyHallEntity.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(halls.countByCreatedByAndStatus(staffId, "ACTIVE")).thenReturn(0L, 1L, 2L, 3L);
+        when(halls.countByCreatedByAndStatus(staffId, "ACTIVE")).thenReturn(0L, 1L);
 
-        // 70 students split across 3 subject atmospheres (30, 20, 20)
         StudyHallService.HallDto banking = service.createHall(staffId, "Banking", "Banking", 30, 30, "", false);
-        StudyHallService.HallDto ssc = service.createHall(staffId, "SSC", "SSC", 20, 20, "", false);
-        StudyHallService.HallDto railways = service.createHall(staffId, "Railways", "Railways", 20, 20, "", false);
 
         assertEquals(30, banking.assignedStudents());
-        assertEquals(20, ssc.assignedStudents());
-        assertEquals(20, railways.assignedStudents());
-        assertEquals(70, banking.assignedStudents() + ssc.assignedStudents() + railways.assignedStudents());
-        verify(broker, times(3)).convertAndSend(eq("/topic/halls"), any(StudyHallService.HallDto.class));
+        verify(broker, times(1)).convertAndSend(eq("/topic/halls"), any(StudyHallService.HallDto.class));
 
-        // 4th active atmosphere rejected with 409 CONFLICT
+        // 2nd active lobby rejected with 409 CONFLICT (1 lobby max per lecturer)
         ResponseStatusException ex = assertThrows(
                 ResponseStatusException.class,
-                () -> service.createHall(staffId, "Banking", "Banking", 20, 20, "", false)
+                () -> service.createHall(staffId, "SSC", "SSC", 20, 20, "", false)
         );
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
     }
 
     @Test
-    void staffCanCreateThreeSameSubjectClassesForLargeCohortOver450() {
+    void staffCanCreateLargeCohortLobbyUpToMaxCapacity() {
         StudyHallRepository halls = mock(StudyHallRepository.class);
         UserRepository users = mock(UserRepository.class);
         SimpMessagingTemplate broker = mock(SimpMessagingTemplate.class);
@@ -106,17 +100,13 @@ class StudyHallServiceTest {
         staff.setRole(UserRole.STAFF);
         when(users.findById(staffId)).thenReturn(Optional.of(staff));
         when(halls.save(any(StudyHallEntity.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(halls.countByCreatedByAndStatus(staffId, "ACTIVE")).thenReturn(0L, 1L, 2L);
+        when(halls.countByCreatedByAndStatus(staffId, "ACTIVE")).thenReturn(0L);
 
-        // Same subject name "Banking" across 3 classes handling 480 students (160 each)
-        StudyHallService.HallDto c1 = service.createHall(staffId, "Banking", "Banking", 160, 160, "", false);
-        StudyHallService.HallDto c2 = service.createHall(staffId, "Banking", "Banking", 160, 160, "", false);
-        StudyHallService.HallDto c3 = service.createHall(staffId, "Banking", "Banking", 160, 160, "", false);
+        StudyHallService.HallDto c1 = service.createHall(staffId, "Banking", "Banking", 480, 480, "", false);
 
         assertEquals("Banking", c1.subjectTag());
-        assertEquals("Banking", c2.subjectTag());
-        assertEquals("Banking", c3.subjectTag());
-        assertEquals(480, c1.assignedStudents() + c2.assignedStudents() + c3.assignedStudents());
+        assertEquals(480, c1.assignedStudents());
+        assertEquals(480, c1.maxCapacity());
     }
 
     @Test

@@ -93,7 +93,7 @@ export function getCrowdSeatedSeatIds(peerCount: number): Set<string> {
   if (clampedPeers === 0) return new Set();
   const walkerCount = clampedPeers >= 10 ? Math.min(WALKER_ROUTES.length, Math.floor(clampedPeers / 8)) : 0;
   const availableSeats = SEATS.filter(
-    (seat) => seat.zone !== 'MEETING_ROOM' && seat.zone !== 'CO_STUDY',
+    (seat) => seat.zone !== 'MEETING_ROOM' && seat.zone !== 'CO_STUDY' && seat.zone !== 'REST_ROOM',
   );
   const actualSeatedCount = Math.min(availableSeats.length, Math.max(0, clampedPeers - walkerCount));
   return new Set(availableSeats.slice(0, actualSeatedCount).map((s) => s.seatId));
@@ -110,9 +110,9 @@ export function CrowdManager({ peerCount }: CrowdManagerProps) {
   const { walkers, seatedPeers } = useMemo(() => {
     // Up to 5 strolling hallway learners when lobby is busy
     const walkerCount = clampedPeers >= 10 ? Math.min(WALKER_ROUTES.length, Math.floor(clampedPeers / 8)) : 0;
-    // Never populate static peers in the private MEETING_ROOM or on dynamically managed CO_STUDY booths/tables
+    // Never populate static peers in private MEETING_ROOM, dynamic CO_STUDY, or serene REST_ROOM
     const availableSeats = SEATS.filter(
-      (seat) => seat.zone !== 'MEETING_ROOM' && seat.zone !== 'CO_STUDY',
+      (seat) => seat.zone !== 'MEETING_ROOM' && seat.zone !== 'CO_STUDY' && seat.zone !== 'REST_ROOM',
     );
     const actualSeatedCount = Math.min(availableSeats.length, Math.max(0, clampedPeers - walkerCount));
 

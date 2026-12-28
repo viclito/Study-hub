@@ -104,4 +104,29 @@ class FocusStateServiceTest {
         assertThat(closed.getTotalFocusSeconds()).isEqualTo(120);
         assertThat(presenceStore.getSeatOccupant("exam-desk-3")).isEmpty();
     }
+
+    @Test
+    void restRoomPausesSessionAndCountsNeitherFocusNorBreakTime() {
+        UUID userId = UUID.randomUUID();
+
+        service.startSession(userId, "Deep Study", ZoneType.STUDY_CENTER, "study-cubicle-1");
+        currentInstant.set(Instant.parse("2026-11-29T10:20:00Z"));
+
+        // Enter Rest Room for a long total rest -> timer completely paused
+        FocusSessionEntity resting = service.transitionZone(userId, ZoneType.REST_ROOM, "rest-lounger-1");
+        assertThat(resting.getStatus()).isEqualTo(SessionStatus.PAUSED);
+        assertThat(resting.getTotalFocusSeconds()).isEqualTo(1200);
+        assertThat(resting.getTotalBreakSeconds()).isZero();
+
+        // Spend 45 minutes in Rest Room -> focus & break remain unchanged
+        currentInstant.set(Instant.parse("2026-11-29T11:05:00Z"));
+        FocusSessionEntity resumed = service.transitionZone(userId, ZoneType.STUDY_CENTER, "study-cubicle-1");
+        assertThat(resumed.getStatus()).isEqualTo(SessionStatus.ACTIVE);
+        assertThat(resumed.getTotalFocusSeconds()).isEqualTo(1200);
+        assertThat(resumed.getTotalBreakSeconds()).isZero();
+
+        FocusSessionEntity ended = service.endSession(userId);
+        assertThat(ended.getTotalFocusSeconds()).isEqualTo(1200);
+        assertThat(ended.getTotalBreakSeconds()).isZero();
+    }
 }
