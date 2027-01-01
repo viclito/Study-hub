@@ -47,7 +47,6 @@ import {
   DailyStudyPlan,
   formatTime12h,
   loadDailyPlan,
-  loadTodayPlan,
   saveDailyPlan,
 } from './components/DailyPlanModal';
 import { DoubtWhiteboardModal } from './components/DoubtWhiteboardModal';
@@ -551,8 +550,12 @@ export default function App() {
   const [examResults, setExamResults] = useState<ExamResultRecord[]>(() => loadExamResults());
   const [examPromptDuration, setExamPromptDuration] = useState<number | null>(null);
   const [editingExam, setEditingExam] = useState<ExamResultRecord | null>(null);
-  const [dailyPlan, setDailyPlan] = useState<DailyStudyPlan | null>(() => loadTodayPlan());
-  const [planDoneToday, setPlanDoneToday] = useState<boolean>(() => Boolean(loadTodayPlan()));
+  const [dailyPlan, setDailyPlan] = useState<DailyStudyPlan | null>(() => loadDailyPlan());
+  const [planDoneToday, setPlanDoneToday] = useState<boolean>(() => Boolean(loadDailyPlan()));
+  const [prefsHydrated, setPrefsHydrated] = useState<boolean>(() => {
+    const saved = loadSavedAuthSession();
+    return !saved || saved.user.email.endsWith('@studyhub.local');
+  });
   const prevZoneRef = useRef<ZoneType>(zone);
   const examSeatedAtRef = useRef<number | null>(null);
   const examSeatedSecondsRef = useRef<number>(0);
@@ -707,6 +710,11 @@ export default function App() {
       setRole(session.user.role ?? 'STUDENT');
       setBackendUp(true);
       setAuthError(null);
+      if (session.user.email.endsWith('@studyhub.local')) {
+        setPrefsHydrated(true);
+      } else {
+        setPrefsHydrated(false);
+      }
       if (session.user.displayName && !session.user.email.endsWith('@studyhub.local')) {
         setAvatarConfig((prev) =>
           prev.displayName === session.user.displayName
@@ -849,18 +857,14 @@ export default function App() {
               } catch {
                 // Ignore storage errors
               }
-              const today = getLocalDateIso();
-              if (cloudPlan.date === today) {
-                setDailyPlan(cloudPlan);
-                setPlanDoneToday(true);
-              } else {
-                setDailyPlan(null);
-                setPlanDoneToday(false);
-              }
+              setDailyPlan(cloudPlan);
+              setPlanDoneToday(true);
             }
           }
         } catch {
           // Keep local alarm & plan settings if offline
+        } finally {
+          if (!isCancelled()) setPrefsHydrated(true);
         }
       }
 
@@ -1824,6 +1828,7 @@ export default function App() {
     setExamResults([]);
     setDailyPlan(null);
     setPlanDoneToday(false);
+    setPrefsHydrated(true);
     setCheckInMinutes(DEFAULT_CHECK_IN_MINUTES);
     setCheckInAlertMode(DEFAULT_ALERT_MODE);
     setCheckInSoundId(DEFAULT_SOUND_ID);
@@ -2156,7 +2161,7 @@ export default function App() {
         setFocusSeconds(0);
         setBreakSeconds(0);
         setZoneSeconds(nextZones);
-        const nextPlan = loadTodayPlan();
+        const nextPlan = loadDailyPlan();
         setDailyPlan(nextPlan);
         setPlanDoneToday(Boolean(nextPlan));
       } else if (bg && bg.date === nowDate && canRunTimerInBackground(bg.zone, true, activeMeetingIdRef.current)) {
@@ -2252,7 +2257,7 @@ export default function App() {
         setFocusSeconds(0);
         setBreakSeconds(0);
         setZoneSeconds({ ...EMPTY_ZONES });
-        const nextPlan = loadTodayPlan();
+        const nextPlan = loadDailyPlan();
         setDailyPlan(nextPlan);
         setPlanDoneToday(Boolean(nextPlan));
         return;
@@ -3629,8 +3634,27 @@ export default function App() {
     );
   }
 
-  // Step 3: Sign-In -> Lobby Hub -> Daily Study Plan page -> 3D Lobby (once per day)
+  // Step 3: Sign-In -> Lobby Hub -> Daily Study Plan page (first time only; restored from cloud across reinstalls)
   if (!planDoneToday) {
+    if (!prefsHydrated) {
+      return (
+        <div
+          style={{
+            minHeight: '100vh',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: '#faf6f0',
+            color: '#2b241d',
+            fontFamily: 'inherit',
+          }}
+        >
+          <div className="hud-pill" style={{ padding: '14px 22px', fontSize: 14 }}>
+            Syncing your saved study plan…
+          </div>
+        </div>
+      );
+    }
     return (
       <>
         <DailyPlanModal

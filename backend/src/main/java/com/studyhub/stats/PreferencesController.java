@@ -2,7 +2,9 @@ package com.studyhub.stats;
 
 import com.studyhub.auth.JwtTokenService.AuthenticatedUser;
 import java.time.Instant;
+import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -21,9 +23,14 @@ public class PreferencesController {
     private static final Set<String> ALLOWED_WAKE_MODES = Set.of("alarm", "notification", "off");
 
     private final UserPreferencesRepository repo;
+    private final UserDailyPlanHistoryRepository historyRepo;
 
-    public PreferencesController(UserPreferencesRepository repo) {
+    public PreferencesController(
+            UserPreferencesRepository repo,
+            UserDailyPlanHistoryRepository historyRepo
+    ) {
         this.repo = repo;
+        this.historyRepo = historyRepo;
     }
 
     @GetMapping
@@ -31,6 +38,14 @@ public class PreferencesController {
         return repo.findById(principal.userId())
                 .map(PreferencesDto::from)
                 .orElseGet(PreferencesDto::defaults);
+    }
+
+    @GetMapping("/history")
+    public List<PlanHistoryDto> getHistory(@AuthenticationPrincipal AuthenticatedUser principal) {
+        return historyRepo.findByUserIdOrderByPlanDateDesc(principal.userId())
+                .stream()
+                .map(PlanHistoryDto::from)
+                .toList();
     }
 
     @PutMapping
@@ -69,9 +84,53 @@ public class PreferencesController {
             entity.setPlanSkipped(req.planSkipped());
         }
 
-        entity.setUpdatedAt(Instant.now());
+        Instant now = Instant.now();
+        entity.setUpdatedAt(now);
         repo.save(entity);
+
+        String effectivePlanDate = entity.getPlanDate();
+        boolean touchesPlan =
+                req.planDate() != null
+                        || req.planStartTime() != null
+                        || req.planGoalHours() != null
+                        || req.planWakeMode() != null
+                        || req.planBusyBlocksJson() != null
+                        || req.planSkipped() != null;
+        if (touchesPlan && effectivePlanDate != null && effectivePlanDate.matches("^\\d{4}-\\d{2}-\\d{2}$")) {
+            UserDailyPlanHistoryEntity hist = historyRepo
+                    .findByUserIdAndPlanDate(principal.userId(), effectivePlanDate)
+                    .orElseGet(() -> new UserDailyPlanHistoryEntity(
+                            UUID.randomUUID(), principal.userId(), effectivePlanDate));
+            hist.setPlanStartTime(entity.getPlanStartTime());
+            hist.setPlanGoalHours(entity.getPlanGoalHours());
+            hist.setPlanWakeMode(entity.getPlanWakeMode());
+            hist.setPlanBusyBlocksJson(entity.getPlanBusyBlocksJson());
+            hist.setPlanSkipped(entity.isPlanSkipped());
+            hist.setUpdatedAt(now);
+            historyRepo.save(hist);
+        }
+
         return PreferencesDto.from(entity);
+    }
+
+    public record PlanHistoryDto(
+            String planDate,
+            String planStartTime,
+            double planGoalHours,
+            String planWakeMode,
+            String planBusyBlocksJson,
+            boolean planSkipped
+    ) {
+        static PlanHistoryDto from(UserDailyPlanHistoryEntity e) {
+            return new PlanHistoryDto(
+                    e.getPlanDate(),
+                    e.getPlanStartTime(),
+                    e.getPlanGoalHours(),
+                    e.getPlanWakeMode(),
+                    e.getPlanBusyBlocksJson(),
+                    e.isPlanSkipped()
+            );
+        }
     }
 
     public record PreferencesDto(

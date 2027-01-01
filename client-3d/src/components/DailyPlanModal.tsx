@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BellOff, BellRing, CalendarClock, Clock, MessageSquare, Plus, Target, Trash2, X } from 'lucide-react';
 import { getLocalDateIso } from '../world/dateUtils';
 import { formatHms } from '../world/types';
@@ -363,6 +363,15 @@ export function DailyPlanModal({
   const [busyLabel, setBusyLabel] = useState('');
   const [busyErr, setBusyErr] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Sync form fields if cloud-saved plan arrives after mount (e.g. fresh reinstall / new device)
+  useEffect(() => {
+    if (!existingPlan) return;
+    setStartTime(existingPlan.startTime || '06:00');
+    setGoalHours(String(existingPlan.goalHours || 6));
+    setWakeMode(existingPlan.wakeMode ?? 'alarm');
+    setBusyBlocks(existingPlan.busyBlocks ?? []);
+  }, [existingPlan]);
 
   const parsedHours = Number(goalHours);
   const goalSec = !Number.isNaN(parsedHours) && parsedHours > 0 ? parsedHours * 3600 : 0;

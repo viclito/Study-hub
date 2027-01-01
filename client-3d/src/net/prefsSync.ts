@@ -25,6 +25,25 @@ export async function fetchCloudPreferences(
   return (await res.json()) as CloudUserPreferences;
 }
 
+export interface PlanHistoryEntry {
+  planDate: string;
+  planStartTime: string;
+  planGoalHours: number;
+  planWakeMode: MorningWakeMode;
+  planBusyBlocksJson: string;
+  planSkipped: boolean;
+}
+
+export async function fetchPlanHistory(
+  accessToken: string,
+): Promise<PlanHistoryEntry[]> {
+  const res = await fetch(`${API_BASE}/api/preferences/history`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) throw new Error(`Failed to fetch plan history (${res.status})`);
+  return (await res.json()) as PlanHistoryEntry[];
+}
+
 export async function saveCloudPreferences(
   accessToken: string,
   payload: CloudUserPreferences,
