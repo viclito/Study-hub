@@ -299,7 +299,89 @@ function AmbientAudioSink({ stream }: { stream: MediaStream | null }) {
   return <audio ref={ref} autoPlay playsInline style={{ display: 'none' }} />;
 }
 
+const MAX_BG_CATCHUP_SECONDS = 12 * 3600;
+const BG_EXCLUDED_ZONES = new Set<ZoneType>(['REST_ROOM', 'LOUNGE', 'LOBBY', 'LECTURER_ROOM']);
+
+function canRunTimerInBackground(
+  zone: ZoneType,
+  isSessionActive: boolean,
+  activeMeetingId: string | null,
+): boolean {
+  if (BG_EXCLUDED_ZONES.has(zone)) return false;
+  const inMeeting = zone === 'MEETING_ROOM' && activeMeetingId !== null;
+  return ZONE_META[zone].isFocus && (isSessionActive || inMeeting);
+}
+
+interface SavedDailyTimer {
+  date?: string;
+  focusSeconds?: number;
+  breakSeconds?: number;
+  zoneSeconds?: Partial<Record<ZoneType, number>>;
+  activeZone?: ZoneType;
+  activeMeetingId?: string | null;
+  isSessionActive?: boolean;
+  bgStartedAt?: number | null;
+  bgZone?: ZoneType | null;
+}
+
+function loadInitialDailyTimer(): {
+  focusSeconds: number;
+  breakSeconds: number;
+  zoneSeconds: Record<ZoneType, number>;
+  caughtUpSeconds: number;
+} {
+  const empty: Record<ZoneType, number> = {
+    LOBBY: 0,
+    EXAM_HALL: 0,
+    STUDY_CENTER: 0,
+    DOUBT_CENTER: 0,
+    CO_STUDY: 0,
+    MEETING_ROOM: 0,
+    LOUNGE: 0,
+    REST_ROOM: 0,
+    LECTURER_ROOM: 0,
+  };
+  try {
+    const today = getLocalDateIso();
+    const raw = window.localStorage.getItem('studyhub_daily_timer_v1');
+    if (!raw) {
+      return { focusSeconds: 0, breakSeconds: 0, zoneSeconds: empty, caughtUpSeconds: 0 };
+    }
+    const saved = JSON.parse(raw) as SavedDailyTimer;
+    if (saved.date !== today) {
+      return { focusSeconds: 0, breakSeconds: 0, zoneSeconds: empty, caughtUpSeconds: 0 };
+    }
+    let focus = Number(saved.focusSeconds) || 0;
+    const brk = Number(saved.breakSeconds) || 0;
+    const zones: Record<ZoneType, number> = { ...empty, ...(saved.zoneSeconds ?? {}) };
+    let caughtUpSeconds = 0;
+
+    // Catch up elapsed study time if Android/OS closed the WebView while studying in background
+    if (
+      typeof saved.bgStartedAt === 'number' &&
+      saved.bgStartedAt > 0 &&
+      saved.bgZone &&
+      canRunTimerInBackground(saved.bgZone, true, saved.activeMeetingId ?? null)
+    ) {
+      const rawElapsed = Math.round((Date.now() - saved.bgStartedAt) / 1000);
+      if (rawElapsed > 0) {
+        caughtUpSeconds = Math.min(MAX_BG_CATCHUP_SECONDS, rawElapsed);
+        focus += caughtUpSeconds;
+        zones[saved.bgZone] = (zones[saved.bgZone] ?? 0) + caughtUpSeconds;
+      }
+    }
+    return { focusSeconds: focus, breakSeconds: brk, zoneSeconds: zones, caughtUpSeconds };
+  } catch {
+    return { focusSeconds: 0, breakSeconds: 0, zoneSeconds: empty, caughtUpSeconds: 0 };
+  }
+}
+
 export default function App() {
+  const initialTimerRef = useRef<ReturnType<typeof loadInitialDailyTimer> | null>(null);
+  if (initialTimerRef.current === null) {
+    initialTimerRef.current = loadInitialDailyTimer();
+  }
+  const bgTrackingRef = useRef<{ startedAt: number; date: string; zone: ZoneType } | null>(null);
   const joystickRef = useRef({ x: 0, y: 0 });
   const [zone, setZone] = useState<ZoneType>('LOBBY');
   const [nearSeat, setNearSeat] = useState<SeatSpot | null>(null);
@@ -319,59 +401,11 @@ export default function App() {
   const [isAppVisible, setIsAppVisible] = useState(() =>
     typeof document === 'undefined' ? true : document.visibilityState !== 'hidden',
   );
-  const [focusSeconds, setFocusSeconds] = useState(() => {
-    try {
-      const today = getLocalDateIso();
-      const raw = window.localStorage.getItem('studyhub_daily_timer_v1');
-      if (!raw) return 0;
-      const saved = JSON.parse(raw) as {
-        date?: string;
-        focusSeconds?: number;
-      };
-      if (saved.date !== today) return 0;
-      return Number(saved.focusSeconds) || 0;
-    } catch {
-      return 0;
-    }
-  });
-  const [breakSeconds, setBreakSeconds] = useState(() => {
-    try {
-      const today = getLocalDateIso();
-      const raw = window.localStorage.getItem('studyhub_daily_timer_v1');
-      if (!raw) return 0;
-      const saved = JSON.parse(raw) as {
-        date?: string;
-        breakSeconds?: number;
-      };
-      if (saved.date !== today) return 0;
-      return Number(saved.breakSeconds) || 0;
-    } catch {
-      return 0;
-    }
-  });
-  const [zoneSeconds, setZoneSeconds] = useState<Record<ZoneType, number>>(() => {
-    const empty: Record<ZoneType, number> = {
-      LOBBY: 0,
-      EXAM_HALL: 0,
-      STUDY_CENTER: 0,
-      DOUBT_CENTER: 0,
-      CO_STUDY: 0,
-      MEETING_ROOM: 0,
-      LOUNGE: 0,
-      REST_ROOM: 0,
-      LECTURER_ROOM: 0,
-    };
-    try {
-      const today = getLocalDateIso();
-      const raw = window.localStorage.getItem('studyhub_daily_timer_v1');
-      if (!raw) return empty;
-      const saved = JSON.parse(raw) as { date?: string; zoneSeconds?: Partial<Record<ZoneType, number>> };
-      if (saved.date !== today || !saved.zoneSeconds) return empty;
-      return { ...empty, ...saved.zoneSeconds };
-    } catch {
-      return empty;
-    }
-  });
+  const [focusSeconds, setFocusSeconds] = useState(() => initialTimerRef.current?.focusSeconds ?? 0);
+  const [breakSeconds, setBreakSeconds] = useState(() => initialTimerRef.current?.breakSeconds ?? 0);
+  const [zoneSeconds, setZoneSeconds] = useState<Record<ZoneType, number>>(
+    () => initialTimerRef.current?.zoneSeconds ?? { ...EMPTY_ZONES },
+  );
 
   const [showJoystick, setShowJoystick] = useState(true);
   const [role, setRole] = useState<UserRole>(() => loadSavedAuthSession()?.user.role ?? 'STUDENT');
@@ -1756,6 +1790,7 @@ export default function App() {
         // Proceed with sign-out even if offline
       }
     }
+    bgTrackingRef.current = null;
     clearStudyTimerNotification();
     cancelMorningStudyAlarm();
     cancelCheckInAlarm();
@@ -1960,9 +1995,9 @@ export default function App() {
     [],
   );
 
-  // 4-second presence heartbeat so seated or idle avatars stay visible across devices
+  // 4-second presence heartbeat while visible so stationary avatars stay visible without draining battery in background
   useEffect(() => {
-    if (!enteredLobby || stompStatus !== 'live') return;
+    if (!enteredLobby || stompStatus !== 'live' || !isAppVisible) return;
     const id = window.setInterval(() => {
       const m = lastMoveRef.current ?? {
         x: 0,
@@ -1987,11 +2022,12 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [enteredLobby, stompStatus, zone, seatedSpot]);
 
-  // Persist daily study/break timer & catch up accurately after minimize/app destroy
+  // Persist daily study/break timer & track exact wall-clock background study time (zero background CPU / wake lock!)
   const timerSnapshotRef = useRef({ focusSeconds, breakSeconds, zoneSeconds, zone, isSessionActive });
   useEffect(() => {
     timerSnapshotRef.current = { focusSeconds, breakSeconds, zoneSeconds, zone, isSessionActive };
     try {
+      const bg = bgTrackingRef.current;
       window.localStorage.setItem(
         'studyhub_daily_timer_v1',
         JSON.stringify({
@@ -2000,8 +2036,11 @@ export default function App() {
           breakSeconds,
           zoneSeconds,
           activeZone: zone,
+          activeMeetingId: activeMeetingIdRef.current,
           isSessionActive,
           lastSavedAt: Date.now(),
+          bgStartedAt: bg?.startedAt ?? null,
+          bgZone: bg?.zone ?? null,
         }),
       );
       saveTodayToHistory(focusSeconds, breakSeconds);
@@ -2027,80 +2066,152 @@ export default function App() {
   }, [authSession?.accessToken, authSession?.user.email, Math.floor(focusSeconds / 15), Math.floor(breakSeconds / 15)]);
 
   useEffect(() => {
-    let hiddenAt: number | null = null;
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden') {
-        hiddenAt = Date.now();
-        setIsAppVisible(false);
-        const s = timerSnapshotRef.current;
-        const today = getLocalDateIso();
-        try {
-          window.localStorage.setItem(
-            'studyhub_daily_timer_v1',
-            JSON.stringify({
-              date: today,
-              focusSeconds: s.focusSeconds,
-              breakSeconds: s.breakSeconds,
-              zoneSeconds: s.zoneSeconds,
-              activeZone: s.zone,
-              isSessionActive: false,
-              lastSavedAt: hiddenAt,
-            }),
-          );
-        } catch {
-          // Ignore storage errors
-        }
-        const curSession = authSessionRef.current;
-        if (
-          curSession?.accessToken &&
-          !curSession.user.email.endsWith('@studyhub.local') &&
-          (s.focusSeconds > 0 || s.breakSeconds > 0)
-        ) {
-          pushDailyStats(curSession.accessToken, {
+    const enterBackground = () => {
+      if (bgTrackingRef.current) return;
+      const hiddenAt = Date.now();
+      const s = timerSnapshotRef.current;
+      const today = getLocalDateIso();
+      const keepRunning = canRunTimerInBackground(s.zone, s.isSessionActive, activeMeetingIdRef.current);
+
+      setIsAppVisible(false);
+      bgTrackingRef.current = keepRunning ? { startedAt: hiddenAt, date: today, zone: s.zone } : null;
+
+      try {
+        window.localStorage.setItem(
+          'studyhub_daily_timer_v1',
+          JSON.stringify({
             date: today,
             focusSeconds: s.focusSeconds,
             breakSeconds: s.breakSeconds,
             zoneSeconds: s.zoneSeconds,
-          }).catch(() => {});
-        }
-        // App minimized / hidden: completely pause timer & alerts (never track background idle time)
+            activeZone: s.zone,
+            activeMeetingId: activeMeetingIdRef.current,
+            isSessionActive: keepRunning,
+            lastSavedAt: hiddenAt,
+            bgStartedAt: keepRunning ? hiddenAt : null,
+            bgZone: keepRunning ? s.zone : null,
+          }),
+        );
+      } catch {
+        // Ignore storage errors
+      }
+      const curSession = authSessionRef.current;
+      if (
+        curSession?.accessToken &&
+        !curSession.user.email.endsWith('@studyhub.local') &&
+        (s.focusSeconds > 0 || s.breakSeconds > 0)
+      ) {
+        pushDailyStats(curSession.accessToken, {
+          date: today,
+          focusSeconds: s.focusSeconds,
+          breakSeconds: s.breakSeconds,
+          zoneSeconds: s.zoneSeconds,
+        }).catch(() => {});
+      }
+      // Pause foreground check-in alarms while studying in another app to save battery & avoid false AFK kicks
+      cancelCheckInAlarm();
+      stopNativeAlarmSound();
+      if (!keepRunning) {
         clearStudyTimerNotification();
-        cancelCheckInAlarm();
-        stopNativeAlarmSound();
-      } else if (document.visibilityState === 'visible') {
-        const wasHiddenAt = hiddenAt;
-        hiddenAt = null;
-        setIsAppVisible(true);
-        const nowDate = getLocalDateIso();
-        if (nowDate !== todayDateRef.current) {
-          todayDateRef.current = nowDate;
-          setFocusSeconds(0);
-          setBreakSeconds(0);
-          setZoneSeconds({ ...EMPTY_ZONES });
-          const nextPlan = loadTodayPlan();
-          setDailyPlan(nextPlan);
-          setPlanDoneToday(Boolean(nextPlan));
-        }
-        const s = timerSnapshotRef.current;
-        cancelCheckInAlarm();
-        if (wasHiddenAt && checkInMinutesRef.current > 0) {
-          checkInDueAtRef.current = Date.now() + checkInMinutesRef.current * 60 * 1000;
-          setCheckInSecondsLeft(checkInMinutesRef.current * 60);
-        }
-        consumeBackgroundCheckInState().then((bgState) => {
-          if (bgState && wasHiddenAt && bgState.markedAwayAt > wasHiddenAt) {
-            setIsSessionActive(false);
-            setSeatedSpot(null);
-            setCheckInPromptOpen(false);
-            const [lx, lz] = ZONE_META.LOBBY.spawn;
-            setWalkGoal({ x: lx, z: lz, token: Date.now() });
-            setAwayPausedZone(s.zone);
-          }
-        });
       }
     };
+
+    const resumeForeground = () => {
+      const bg = bgTrackingRef.current;
+      bgTrackingRef.current = null;
+      setIsAppVisible(true);
+      const now = Date.now();
+      const nowDate = getLocalDateIso();
+      const s = timerSnapshotRef.current;
+
+      let nextFocus = s.focusSeconds;
+      let nextBreak = s.breakSeconds;
+      let nextZones = s.zoneSeconds;
+
+      if (nowDate !== todayDateRef.current) {
+        todayDateRef.current = nowDate;
+        nextFocus = 0;
+        nextBreak = 0;
+        nextZones = { ...EMPTY_ZONES };
+        setFocusSeconds(0);
+        setBreakSeconds(0);
+        setZoneSeconds(nextZones);
+        const nextPlan = loadTodayPlan();
+        setDailyPlan(nextPlan);
+        setPlanDoneToday(Boolean(nextPlan));
+      } else if (bg && bg.date === nowDate && canRunTimerInBackground(bg.zone, true, activeMeetingIdRef.current)) {
+        const rawElapsed = Math.round((now - bg.startedAt) / 1000);
+        const elapsed = Math.min(MAX_BG_CATCHUP_SECONDS, Math.max(0, rawElapsed));
+        if (elapsed > 0) {
+          nextFocus = s.focusSeconds + elapsed;
+          nextZones = { ...s.zoneSeconds, [bg.zone]: (s.zoneSeconds[bg.zone] ?? 0) + elapsed };
+          setFocusSeconds(nextFocus);
+          setZoneSeconds(nextZones);
+          saveTodayToHistory(nextFocus, nextBreak);
+          const curSession = authSessionRef.current;
+          if (curSession?.accessToken && !curSession.user.email.endsWith('@studyhub.local')) {
+            pushDailyStats(curSession.accessToken, {
+              date: nowDate,
+              focusSeconds: nextFocus,
+              breakSeconds: nextBreak,
+              zoneSeconds: nextZones,
+            }).catch(() => {});
+          }
+        }
+      }
+
+      try {
+        window.localStorage.setItem(
+          'studyhub_daily_timer_v1',
+          JSON.stringify({
+            date: nowDate,
+            focusSeconds: nextFocus,
+            breakSeconds: nextBreak,
+            zoneSeconds: nextZones,
+            activeZone: s.zone,
+            activeMeetingId: activeMeetingIdRef.current,
+            isSessionActive: s.isSessionActive,
+            lastSavedAt: now,
+            bgStartedAt: null,
+            bgZone: null,
+          }),
+        );
+      } catch {
+        // Ignore storage errors
+      }
+
+      cancelCheckInAlarm();
+      if (bg && checkInMinutesRef.current > 0) {
+        checkInDueAtRef.current = now + checkInMinutesRef.current * 60 * 1000;
+        setCheckInSecondsLeft(checkInMinutesRef.current * 60);
+      }
+      consumeBackgroundCheckInState().then((bgState) => {
+        if (bgState && bg && bgState.markedAwayAt > bg.startedAt) {
+          setIsSessionActive(false);
+          setSeatedSpot(null);
+          setCheckInPromptOpen(false);
+          const [lx, lz] = ZONE_META.LOBBY.spawn;
+          setWalkGoal({ x: lx, z: lz, token: Date.now() });
+          setAwayPausedZone(s.zone);
+        }
+      });
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        enterBackground();
+      } else if (document.visibilityState === 'visible') {
+        resumeForeground();
+      }
+    };
+    const onPageHide = () => enterBackground();
+
     document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+    };
   }, []);
 
   // Automatically pause timer in non-tracking zones (center Lobby, Rest Room, Lecturer Room) or when unseated
@@ -2136,11 +2247,16 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [isSessionActive, isAppVisible, zone]);
 
-  // Native Android live chronometer notification in the status/notification bar (no per-second bridge spam)
+  // Native Android live chronometer notification in the status/notification bar (runs inside SystemUI with ~0% app battery!)
   useEffect(() => {
     const inMeeting = activeMeetingId !== null && zone === 'MEETING_ROOM';
+    const bgAllowed = canRunTimerInBackground(zone, isSessionActive, activeMeetingId);
     const canTrack = ZONE_META[zone].isFocus || ZONE_META[zone].isBreak || inMeeting;
-    const active = enteredLobby && authSession !== null && isAppVisible && canTrack && (isSessionActive || inMeeting);
+    const active =
+      enteredLobby &&
+      authSession !== null &&
+      canTrack &&
+      (isAppVisible ? isSessionActive || inMeeting : bgAllowed);
     if (!active) {
       clearStudyTimerNotification();
       return;
@@ -2150,11 +2266,13 @@ export default function App() {
     const title = inMeeting
       ? 'bervic Study Center · Meeting'
       : `bervic Study Center · ${ZONE_META[zone].shortLabel}`;
-    const text = inMeeting
-      ? 'Meeting timer running'
-      : isBreak
-        ? 'Break timer running'
-        : 'Focus timer running';
+    const text = !isAppVisible
+      ? 'Focus timer running in background (low battery)'
+      : inMeeting
+        ? 'Meeting timer running'
+        : isBreak
+          ? 'Break timer running'
+          : 'Focus timer running';
     const elapsedSec = inMeeting
       ? s.zoneSeconds.MEETING_ROOM || s.focusSeconds
       : isBreak
@@ -2166,14 +2284,21 @@ export default function App() {
   // Mirror running timer in the desktop browser tab title & Electron system tray tooltip
   useEffect(() => {
     const inMeeting = activeMeetingId !== null && zone === 'MEETING_ROOM';
+    const bgAllowed = canRunTimerInBackground(zone, isSessionActive, activeMeetingId);
     const canTrack = ZONE_META[zone].isFocus || ZONE_META[zone].isBreak || inMeeting;
-    const active = enteredLobby && authSession !== null && isAppVisible && canTrack && (isSessionActive || inMeeting);
+    const active =
+      enteredLobby &&
+      authSession !== null &&
+      canTrack &&
+      (isAppVisible ? isSessionActive || inMeeting : bgAllowed);
     if (!active) {
       const pausedTitle =
-        !isAppVisible
-          ? 'Paused (Minimized) · bervic Study Center'
-          : zone === 'REST_ROOM'
-            ? 'Paused (Rest Room) · bervic Study Center'
+        zone === 'REST_ROOM'
+          ? 'Paused (Rest Room) · bervic Study Center'
+          : !isAppVisible
+            ? zone === 'LOUNGE'
+              ? 'Paused (Lounge) · bervic Study Center'
+              : 'Paused (Minimized) · bervic Study Center'
             : 'bervic Study Center';
       document.title = pausedTitle;
       updateDesktopTrayTimer(pausedTitle, false);
@@ -2181,6 +2306,12 @@ export default function App() {
     }
     const isBreak = !inMeeting && zone === 'LOUNGE';
     const label = inMeeting ? 'Meeting' : ZONE_META[zone].shortLabel;
+    if (!isAppVisible) {
+      const bgText = `Running in background · ${label} · bervic Study Center`;
+      document.title = bgText;
+      updateDesktopTrayTimer(bgText, true);
+      return;
+    }
     const sec = inMeeting
       ? zoneSeconds.MEETING_ROOM || focusSeconds
       : isBreak
@@ -3542,6 +3673,7 @@ export default function App() {
         onNearSeatChange={setNearSeat}
         onStandUp={handleStandUp}
         peerCount={crowdPeers}
+        isAppVisible={isAppVisible}
       />
 
       {/* Top Diegetic HUD Pills */}

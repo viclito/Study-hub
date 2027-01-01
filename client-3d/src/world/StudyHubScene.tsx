@@ -88,6 +88,7 @@ interface StudyHubSceneProps {
   onNearSeatChange: (seat: SeatSpot | null) => void;
   onStandUp: () => void;
   peerCount: number;
+  isAppVisible?: boolean;
   onFps?: (fps: number) => void;
 }
 
@@ -1203,6 +1204,7 @@ export const StudyHubScene = memo(function StudyHubScene(props: StudyHubScenePro
 
   return (
     <Canvas
+      frameloop={props.isAppVisible === false ? 'demand' : 'always'}
       dpr={IS_MOBILE_GPU ? [1, 1.15] : [1, 1.5]}
       shadows={IS_MOBILE_GPU ? true : 'percentage'}
       camera={{ position: [0, 15.5, 25.5], fov: 44 }}
