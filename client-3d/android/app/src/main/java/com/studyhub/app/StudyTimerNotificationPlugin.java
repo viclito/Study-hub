@@ -13,6 +13,7 @@ import android.content.pm.PackageManager;
 import android.media.AudioManager;
 import android.os.Build;
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -24,11 +25,8 @@ import com.google.firebase.messaging.FirebaseMessaging;
 @CapacitorPlugin(name = "StudyTimerNotification")
 public class StudyTimerNotificationPlugin extends Plugin {
 
-    private static final String CHANNEL_ID = "bervic_study_timer";
-    private static final String CHANNEL_NAME = "Active Study Timer";
     private static final String SOCIAL_MSG_CHANNEL_ID = "bervic_social_messages_v1";
     private static final String SOCIAL_CALL_CHANNEL_ID = "bervic_social_calls_v1";
-    private static final int NOTIFICATION_ID = 7401;
     private static final int SOCIAL_CALL_NOTIF_ID = 7501;
     private static final int ALARM_REQUEST_CODE = 7403;
 
@@ -93,32 +91,8 @@ public class StudyTimerNotificationPlugin extends Plugin {
         CheckInAlarmReceiver.cancelNotification(context);
     }
 
-    private static void ensureChannel(Context context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationManager manager = context.getSystemService(NotificationManager.class);
-            if (manager == null) return;
-            NotificationChannel existing = manager.getNotificationChannel(CHANNEL_ID);
-            if (existing == null) {
-                NotificationChannel channel = new NotificationChannel(
-                        CHANNEL_ID,
-                        CHANNEL_NAME,
-                        NotificationManager.IMPORTANCE_LOW);
-                channel.setDescription("Shows your live study or meeting timer while minimized");
-                channel.setShowBadge(false);
-                channel.setSound(null, null);
-                channel.enableVibration(false);
-                channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-                manager.createNotificationChannel(channel);
-            }
-        }
-    }
-
     public static void cancelNotification(Context context) {
-        NotificationManager manager =
-                (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (manager != null) {
-            manager.cancel(NOTIFICATION_ID);
-        }
+        StudyTimerService.stopServiceAndNotification(context);
     }
 
     @PluginMethod
@@ -134,6 +108,14 @@ public class StudyTimerNotificationPlugin extends Plugin {
                         != PackageManager.PERMISSION_GRANTED) {
             JSObject ret = new JSObject();
             ret.put("shown", false);
+            ret.put("reason", "permission_denied");
+            call.resolve(ret);
+            return;
+        }
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            JSObject ret = new JSObject();
+            ret.put("shown", false);
+            ret.put("reason", "notifications_disabled");
             call.resolve(ret);
             return;
         }
@@ -145,41 +127,13 @@ public class StudyTimerNotificationPlugin extends Plugin {
         if (rawElapsed != null && rawElapsed > 0) {
             elapsedSeconds = rawElapsed.longValue();
         }
-
-        ensureChannel(context);
-
-        Intent openIntent = new Intent(context, MainActivity.class);
-        openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            flags |= PendingIntent.FLAG_IMMUTABLE;
-        }
-        PendingIntent pendingIntent = PendingIntent.getActivity(context, 0, openIntent, flags);
-
         long startWhenMs = System.currentTimeMillis() - (elapsedSeconds * 1000L);
-
-        Notification notification = new NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_timer)
-                .setColor(0xFFF5AA08)
-                .setContentTitle(title)
-                .setContentText(text)
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .setSilent(true)
-                .setShowWhen(true)
-                .setUsesChronometer(true)
-                .setWhen(startWhenMs)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .setContentIntent(pendingIntent)
-                .build();
-
-        NotificationManager manager =
-                (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (manager != null) {
-            manager.notify(NOTIFICATION_ID, notification);
+        Double rawStartWhen = call.getDouble("startWhenMs", 0.0);
+        if (rawStartWhen != null && rawStartWhen > 0.0) {
+            startWhenMs = rawStartWhen.longValue();
         }
+
+        StudyTimerService.startOrUpdate(context, title, text, startWhenMs);
 
         JSObject ret = new JSObject();
         ret.put("shown", true);

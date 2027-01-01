@@ -671,6 +671,8 @@ export default function App() {
   useEffect(() => {
     authSessionRef.current = authSession;
   }, [authSession]);
+  const enteredLobbyRef = useRef(enteredLobby);
+  enteredLobbyRef.current = enteredLobby;
 
   const lobbyLivePeers = useMemo(
     () => livePeers.filter((p) => !p.hallId || p.hallId === activeHall.id),
@@ -2071,7 +2073,10 @@ export default function App() {
       const hiddenAt = Date.now();
       const s = timerSnapshotRef.current;
       const today = getLocalDateIso();
-      const keepRunning = canRunTimerInBackground(s.zone, s.isSessionActive, activeMeetingIdRef.current);
+      const keepRunning =
+        enteredLobbyRef.current &&
+        authSessionRef.current !== null &&
+        canRunTimerInBackground(s.zone, s.isSessionActive, activeMeetingIdRef.current);
 
       setIsAppVisible(false);
       bgTrackingRef.current = keepRunning ? { startedAt: hiddenAt, date: today, zone: s.zone } : null;
@@ -2113,6 +2118,21 @@ export default function App() {
       stopNativeAlarmSound();
       if (!keepRunning) {
         clearStudyTimerNotification();
+      } else {
+        const inMeeting = s.zone === 'MEETING_ROOM' && activeMeetingIdRef.current !== null;
+        const title = inMeeting
+          ? 'bervic Study Center · Meeting'
+          : `bervic Study Center · ${ZONE_META[s.zone].shortLabel}`;
+        const elapsedSec = inMeeting
+          ? s.zoneSeconds.MEETING_ROOM || s.focusSeconds
+          : s.focusSeconds;
+        showStudyTimerNotification(
+          title,
+          'Timer running in background · 3D paused',
+          elapsedSec,
+          () => showToast('Enable notifications in App Info to show the live timer bar.'),
+          hiddenAt - elapsedSec * 1000,
+        );
       }
     };
 
@@ -2267,7 +2287,7 @@ export default function App() {
       ? 'bervic Study Center · Meeting'
       : `bervic Study Center · ${ZONE_META[zone].shortLabel}`;
     const text = !isAppVisible
-      ? 'Focus timer running in background (low battery)'
+      ? 'Timer running in background · 3D paused'
       : inMeeting
         ? 'Meeting timer running'
         : isBreak
@@ -2278,8 +2298,15 @@ export default function App() {
       : isBreak
         ? s.breakSeconds
         : s.focusSeconds;
-    showStudyTimerNotification(title, text, elapsedSec);
-  }, [enteredLobby, authSession?.user.id, isAppVisible, isSessionActive, zone, activeMeetingId]);
+    const anchorMs = !isAppVisible && bgTrackingRef.current ? bgTrackingRef.current.startedAt : Date.now();
+    showStudyTimerNotification(
+      title,
+      text,
+      elapsedSec,
+      () => showToast('Enable notifications in App Info to show the live timer bar.'),
+      anchorMs - elapsedSec * 1000,
+    );
+  }, [enteredLobby, authSession?.user.id, isAppVisible, isSessionActive, zone, activeMeetingId, showToast]);
 
   // Mirror running timer in the desktop browser tab title & Electron system tray tooltip
   useEffect(() => {

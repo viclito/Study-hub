@@ -108,7 +108,12 @@ export function stopWavAlert(): void {
 }
 
 interface StudyTimerNotificationNative {
-  start(options: { title: string; text: string; elapsedSeconds: number }): Promise<{ shown?: boolean }>;
+  start(options: {
+    title: string;
+    text: string;
+    elapsedSeconds: number;
+    startWhenMs?: number;
+  }): Promise<{ shown?: boolean; reason?: string }>;
   stop(): Promise<void>;
   scheduleCheckIn(options: {
     delaySeconds: number;
@@ -155,7 +160,15 @@ interface StudyTimerNotificationNative {
 
 const nativeTimer = registerPlugin<StudyTimerNotificationNative>('StudyTimerNotification');
 
-export function showStudyTimerNotification(title: string, text: string, elapsedSeconds: number): void {
+let timerNotifBlockedWarned = false;
+
+export function showStudyTimerNotification(
+  title: string,
+  text: string,
+  elapsedSeconds: number,
+  onBlocked?: (reason: string) => void,
+  startWhenMs?: number,
+): void {
   const desktop = getDesktopBridge();
   if (desktop) {
     desktop.setSessionRunning(true);
@@ -168,6 +181,15 @@ export function showStudyTimerNotification(title: string, text: string, elapsedS
       title,
       text,
       elapsedSeconds: Math.max(0, Math.floor(elapsedSeconds)),
+      ...(typeof startWhenMs === 'number' && startWhenMs > 0 ? { startWhenMs } : {}),
+    })
+    .then((res) => {
+      if (res?.shown === false && !timerNotifBlockedWarned) {
+        timerNotifBlockedWarned = true;
+        onBlocked?.(res.reason || 'notifications_disabled');
+      } else if (res?.shown) {
+        timerNotifBlockedWarned = false;
+      }
     })
     .catch(() => {});
 }
